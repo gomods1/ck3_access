@@ -559,18 +559,7 @@ pub fn scope_title(win: Widget) -> String {
 pub fn collect_items(win: Widget) -> Vec<Item> {
     if win == HUD {
         // The map cursor is the first stop of the map view.
-        let mut out = vec![Item {
-            widget: HUD,
-            label: loc::t("map_cursor").into(),
-            is_button: true,
-            disabled: false,
-            weak_label: false,
-            selected: false,
-            section: "hud_map".into(),
-            extra: String::new(),
-            checked: None,
-            role: "map",
-        }];
+        let mut out = vec![map_item()];
         for (part, key) in hud_parts() {
             let mut items = collect_from(part, part, "");
             for it in items.iter_mut() {
@@ -598,6 +587,11 @@ pub fn collect_items(win: Widget) -> Vec<Item> {
         }
         None => collect_from(win, win, &window_title(win)),
     };
+    // In game, windows are side panels over the map (an army window stays open while
+    // the army is selected): the map cursor stays reachable as the last section.
+    if in_game() {
+        out.push(map_item());
+    }
     // Other windows open beside it in the same layer (the character finder and its
     // filters panel): one section each, frontmost first.
     if let Some(layer) = win.parent() {
@@ -1501,4 +1495,19 @@ fn is_within(a: Widget, b: Widget) -> bool {
         }
     }
     false
+}
+
+fn map_item() -> Item {
+    Item {
+        widget: HUD,
+        label: loc::t("map_cursor").into(),
+        is_button: true,
+        disabled: false,
+        weak_label: false,
+        selected: false,
+        section: "hud_map".into(),
+        extra: String::new(),
+        checked: None,
+        role: "map",
+    }
 }

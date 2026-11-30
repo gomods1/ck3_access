@@ -29,6 +29,11 @@ Verified in the running game:
   first, rest in the Item buffer). Enter = left click on the map (opens what a click opens), Applications =
   right click (army move – untested). Starts at the province nearest the camera.
 - Window procedure watchdog re-attaches the mod if something (Steam overlay) replaces it.
+- Right click (Applications) on a character portrait opens the interaction menu (verified on a foreign
+  ruler: "Too far away to interact with", Diplomacy/Hostile categories).
+- Military window and army window read correctly; Raise All Armies works. In game every window also
+  offers the map cursor as its last section (army moves: select army, Tab to Map cursor, move, Applications)
+  – built, NOT yet tested (testing stopped: game window could not be brought to front).
 
 Half-done / known issues:
 - Several windows open at once (character finder + filters) – only the frontmost is navigable.
