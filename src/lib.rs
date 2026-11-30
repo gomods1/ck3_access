@@ -106,6 +106,7 @@ pub fn tick() {
     }
     if game::build::supported() {
         let t0 = std::time::Instant::now();
+        game::mem::new_frame();
         with_nav(|n| n.tick());
         let dt = t0.elapsed();
         if dt > std::time::Duration::from_millis(8) {

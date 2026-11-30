@@ -30,6 +30,10 @@ pub fn t(key: &'static str) -> &'static str {
         "hud_bottom_bar" => "Bottom bar",
         "hud_info" => "Info",
         "hud_other" => "Other",
+        "hud_windows" => "Windows",
+        "hud_ongoing" => "Ongoing",
+        "hud_tools" => "Tools",
+        "hud_mapmodes" => "Map modes",
         _ => key,
     }
 }
@@ -45,6 +49,10 @@ pub fn t_owned(key: &str) -> String {
         "hud_menus" => "hud_menus",
         "hud_bottom_bar" => "hud_bottom_bar",
         "hud_info" => "hud_info",
+        "hud_windows" => "hud_windows",
+        "hud_ongoing" => "hud_ongoing",
+        "hud_tools" => "hud_tools",
+        "hud_mapmodes" => "hud_mapmodes",
         _ => "hud_other",
     };
     t(k).to_string()

@@ -1,13 +1,17 @@
-//! Fault-tolerant reads of game memory. Every read goes through ReadProcessMemory on
-//! our own process, so a wrong offset or a dangling pointer gives `None` and a log
-//! line instead of crashing the game (template 7.2: validate pointers at the boundary).
+//! Fault-tolerant reads of game memory (template 7.2: validate pointers at the
+//! boundary). A read is only performed if its whole range lies in committed, readable
+//! memory according to VirtualQuery; regions are cached and the cache is dropped at the
+//! start of every scan (`new_frame`), so a wrong offset or dangling pointer gives `None`
+//! instead of an access violation, without a system call per read.
 
 use std::ffi::c_void;
 use std::sync::OnceLock;
 
-use windows_sys::Win32::System::Diagnostics::Debug::ReadProcessMemory;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows_sys::Win32::System::Threading::GetCurrentProcess;
+use windows_sys::Win32::System::Memory::{
+    VirtualQuery, MEMORY_BASIC_INFORMATION, MEM_COMMIT, PAGE_EXECUTE_READ, PAGE_EXECUTE_READWRITE,
+    PAGE_EXECUTE_WRITECOPY, PAGE_GUARD, PAGE_NOACCESS, PAGE_READONLY, PAGE_READWRITE, PAGE_WRITECOPY,
+};
 
 static BASE: OnceLock<usize> = OnceLock::new();
 
@@ -16,21 +20,49 @@ pub fn base() -> usize {
     *BASE.get_or_init(|| unsafe { GetModuleHandleW(std::ptr::null()) as usize })
 }
 
-pub fn read_bytes(addr: usize, buf: &mut [u8]) -> bool {
-    if addr < 0x10000 || addr > 0x7FFF_FFFF_FFFF {
+thread_local! {
+    static REGIONS: std::cell::RefCell<Vec<(usize, usize)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Forget cached memory regions (call once per scan; pages may be decommitted later).
+pub fn new_frame() {
+    REGIONS.with(|r| r.borrow_mut().clear());
+}
+
+fn readable(addr: usize, len: usize) -> bool {
+    let end = addr + len;
+    let hit = REGIONS.with(|r| r.borrow().iter().any(|&(s, e)| s <= addr && end <= e));
+    if hit {
+        return true;
+    }
+    let mut mbi: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
+    let n = unsafe { VirtualQuery(addr as *const c_void, &mut mbi, std::mem::size_of::<MEMORY_BASIC_INFORMATION>()) };
+    if n == 0 || mbi.State != MEM_COMMIT {
         return false;
     }
-    let mut n = 0usize;
-    unsafe {
-        ReadProcessMemory(
-            GetCurrentProcess(),
-            addr as *const c_void,
-            buf.as_mut_ptr() as *mut c_void,
-            buf.len(),
-            &mut n,
-        ) != 0
-            && n == buf.len()
+    let prot = mbi.Protect;
+    let ok = prot & (PAGE_GUARD | PAGE_NOACCESS) == 0
+        && prot & (PAGE_READONLY | PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY) != 0;
+    if !ok {
+        return false;
     }
+    let (s, e) = (mbi.BaseAddress as usize, mbi.BaseAddress as usize + mbi.RegionSize);
+    REGIONS.with(|r| {
+        let mut r = r.borrow_mut();
+        if r.len() > 256 {
+            r.clear();
+        }
+        r.push((s, e));
+    });
+    end <= e || readable(e, end - e)
+}
+
+pub fn read_bytes(addr: usize, buf: &mut [u8]) -> bool {
+    if addr < 0x10000 || addr > 0x7FFF_FFFF_FFFF || !readable(addr, buf.len()) {
+        return false;
+    }
+    unsafe { std::ptr::copy_nonoverlapping(addr as *const u8, buf.as_mut_ptr(), buf.len()) };
+    true
 }
 
 pub fn read<T: Copy + Default>(addr: usize) -> Option<T> {

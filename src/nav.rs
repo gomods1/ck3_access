@@ -70,6 +70,39 @@ fn hud_parts() -> Vec<(Widget, &'static str)> {
     parts
 }
 
+/// HUD section of a widget from the names of its containers (hud .gui files).
+fn hud_section(w: Widget) -> Option<&'static str> {
+    if w.shortcut().map(|s| s.starts_with("map_mode") || s.starts_with("mapmode")).unwrap_or(false) {
+        return Some("hud_mapmodes");
+    }
+    let mut x = Some(w);
+    for _ in 0..12 {
+        let a = x?;
+        let n = a.name();
+        let key = match n.as_str() {
+            "resources" | "top_bar" => Some("hud_resources"),
+            "main_tabs" => Some("hud_windows"),
+            "action_items" | "suggestions_button" => Some("hud_alerts"),
+            "message_feed_widget" => Some("hud_messages"),
+            "bottom_left_bar" | "side_bottom_left_tabs" | "left_edge_buttons" => Some("hud_character"),
+            "in_progress_systems" => Some("hud_ongoing"),
+            "paper_map" | "political_map" | "details_map" => Some("hud_mapmodes"),
+            _ if n.starts_with("map_mode_") || n.starts_with("mapmode") => Some("hud_mapmodes"),
+            _ if n.starts_with("speed_") || n.contains("play_pause") || n.ends_with("_speed") => Some("hud_time"),
+            _ if n.ends_with("_shortcut") || n.contains("ledger") || n.contains("pause_menu") || n.contains("hud_extra") || n.contains("encyclopedia") => Some("hud_tools"),
+            _ => None,
+        };
+        if key.is_some() {
+            return key;
+        }
+        if n == "tutorial_highlight_bottom_left_portrait_button" {
+            return Some("hud_character");
+        }
+        x = a.parent();
+    }
+    None
+}
+
 /// True while playing (the HUD exists), i.e. not in the front end.
 pub fn in_game() -> bool {
     hud_parts().iter().any(|(_, k)| *k == "hud_resources")
@@ -87,11 +120,17 @@ pub struct Item {
     pub selected: bool,
     /// Section key (see `section_key`); items of one section are contiguous.
     pub section: String,
+    /// Texts shown next to an icon-only button inside its named container (the "73"
+    /// and "+12.4" beside the gold icon); spoken after the label.
+    pub extra: String,
 }
 
 impl Item {
     fn spoken(&self) -> String {
         let mut s = self.label.clone();
+        if !self.extra.is_empty() {
+            s = format!("{s}, {}", self.extra);
+        }
         if self.selected {
             s = format!("{s}, {}", loc::t("selected"));
         }
@@ -146,9 +185,76 @@ impl Nav {
 }
 
 fn humanize(name: &str) -> String {
-    let s = name.replace('_', " ");
-    let s = s.trim_start_matches("button ").trim_end_matches(" button");
-    s.trim().to_string()
+    let mut s = format!(" {} ", name.replace('_', " "));
+    for noise in [" tutorial uses this ", " tutorial highlight ", " tutorial ", " button ", " tab ", " shortcut ", " container ", " widget "] {
+        while s.contains(noise) {
+            s = s.replace(noise, " ");
+        }
+    }
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Container names that say nothing about what is inside.
+fn generic_name(n: &str) -> bool {
+    n.is_empty()
+        || ["expander", "spacer", "hbox", "vbox", "layout", "container", "holder", "content", "root", "background", "bg", "frame", "margin", "flowcontainer", "size_widget", "progress_frame", "icon", "button"]
+            .iter()
+            .any(|g| n == *g || n.starts_with(&format!("{g}_")) || n.ends_with(&format!("_{g}")))
+}
+
+fn count_buttons(w: Widget) -> usize {
+    let mut n = 0;
+    w.walk_visible(&mut |c, _| {
+        if c.is(kind::BUTTON) && !c.transparent() {
+            n += 1;
+            return false;
+        }
+        true
+    });
+    n
+}
+
+/// A small named block of texts with no buttons (the gold counter: "73", "+12.4"): read
+/// as one item named after the block. Returns (name, texts, block).
+fn text_group(t: Widget, win: Widget) -> Option<(String, Vec<String>, Widget)> {
+    let mut w = t.parent();
+    for _ in 0..6 {
+        let a = w?;
+        if a == win {
+            return None;
+        }
+        let n = a.name();
+        if !generic_name(&n) {
+            if count_buttons(a) > 0 {
+                return None;
+            }
+            let texts = texts_of_subtree(a);
+            if texts.len() < 2 || texts.len() > 4 {
+                return None;
+            }
+            return Some((humanize(&n), texts, a));
+        }
+        w = a.parent();
+    }
+    None
+}
+
+/// For a button with no text of its own: the nearest meaningfully named ancestor that
+/// holds only this button, its humanized name, and the texts inside it.
+fn container_label(b: Widget) -> Option<(String, Vec<String>, Widget)> {
+    let mut w = b.parent();
+    for _ in 0..5 {
+        let a = w?;
+        if count_buttons(a) > 1 {
+            return None;
+        }
+        let n = a.name();
+        if !generic_name(&n) {
+            return Some((humanize(&n), texts_of_subtree(a), a));
+        }
+        w = a.parent();
+    }
+    None
 }
 
 /// Frontmost visible top-level widget: the last visible child of the last layer
@@ -229,27 +335,37 @@ pub fn window_title(win: Widget) -> String {
         .unwrap_or_else(|| humanize(&win.name()))
 }
 
-/// (label, weak): weak labels are guesses from the widget name.
-fn button_label(b: Widget) -> (String, bool) {
+/// (label, weak, extra texts, label container): weak labels are guesses from widget
+/// names, replaced by the tooltip title when it arrives.
+fn button_label(b: Widget) -> (String, bool, String, Option<Widget>) {
     if let Some(t) = b.label_widget().filter(|l| !l.self_hidden()).and_then(|l| l.text()) {
-        return (t, false);
+        return (t, false, String::new(), None);
     }
     let texts = texts_of_subtree(b);
     if !texts.is_empty() {
-        return (texts.join(", "), false);
+        return (texts.join(", "), false, String::new(), None);
+    }
+    let mut own = humanize(&b.name());
+    if own.is_empty() {
+        if let Some(sc) = b.shortcut() {
+            own = humanize(&sc);
+        }
+    }
+    if let Some((name, texts, cont)) = container_label(b) {
+        let label = if own.is_empty() { name } else { own };
+        return (label, true, texts.join(", "), Some(cont));
     }
     // A text placed beside the button in the same container (icon buttons with captions).
     if let Some(p) = b.parent() {
         for s in p.children() {
             if s != b && s.is(kind::TEXT) && !s.self_hidden() {
                 if let Some(t) = s.text() {
-                    return (t, false);
+                    return (t, false, String::new(), None);
                 }
             }
         }
     }
-    let n = humanize(&b.name());
-    (if n.is_empty() { "button".into() } else { n }, true)
+    (if own.is_empty() { "button".into() } else { own }, true, String::new(), None)
 }
 
 /// Buttons that only exist for the mouse's sake and do nothing useful for the player.
@@ -329,10 +445,17 @@ pub fn collect_items(win: Widget) -> Vec<Item> {
         for (part, key) in hud_parts() {
             let mut items = collect_from(part, part, "");
             for it in items.iter_mut() {
-                it.section = key.to_string();
+                it.section = hud_section(it.widget).unwrap_or(key).to_string();
             }
             out.extend(items);
         }
+        let rank = |k: &str| {
+            ["hud_time", "hud_resources", "hud_alerts", "hud_windows", "hud_ongoing", "hud_messages", "hud_character", "hud_tools", "hud_mapmodes"]
+                .iter()
+                .position(|x| *x == k)
+                .unwrap_or(99)
+        };
+        out.sort_by_key(|i| rank(&i.section)); // stable: keeps tree order inside sections
         return out;
     }
     match modal_scope(win) {
@@ -351,6 +474,8 @@ pub fn collect_items(win: Widget) -> Vec<Item> {
 fn collect_from(root: Widget, win: Widget, title: &str) -> Vec<Item> {
     let mut body = Vec::new();
     let mut header = Vec::new();
+    // Containers whose texts became part of an icon button's label.
+    let mut consumed: Vec<Widget> = Vec::new();
     let mut visit = |c: Widget| -> bool {
         if c.is(kind::SCROLLBAR) {
             return false;
@@ -368,7 +493,10 @@ fn collect_from(root: Widget, win: Widget, title: &str) -> Vec<Item> {
             if (c.transparent() && !has_click) || is_decoration(c, win) {
                 return false;
             }
-            let (label, weak_label) = button_label(c);
+            let (label, weak_label, extra, cont) = button_label(c);
+            if let Some(cont) = cont {
+                consumed.push(cont);
+            }
             let selected = c.transparent() && has_click;
             dest.push(Item {
                 widget: c,
@@ -378,10 +506,29 @@ fn collect_from(root: Widget, win: Widget, title: &str) -> Vec<Item> {
                 weak_label,
                 selected,
                 section: String::new(),
+                extra,
             });
             return false; // a button's texts are its label
         }
         if c.is(kind::TEXT) && !c.is(kind::EDITBOX) {
+            if consumed.iter().any(|g| related(c, *g)) {
+                return true;
+            }
+            if let Some((name, texts, group)) = text_group(c, win) {
+                consumed.push(group);
+                let dest = if in_header(c, win) { &mut header } else { &mut body };
+                dest.push(Item {
+                    widget: group,
+                    label: name,
+                    is_button: false,
+                    disabled: false,
+                    weak_label: true,
+                    selected: false,
+                    section: String::new(),
+                    extra: texts.join(", "),
+                });
+                return true;
+            }
             if let Some(t) = c.text() {
                 if t == title {
                     return true;
@@ -398,6 +545,7 @@ fn collect_from(root: Widget, win: Widget, title: &str) -> Vec<Item> {
                             weak_label: false,
                             selected: false,
                             section: String::new(),
+                            extra: String::new(),
                         });
                     }
                 }
@@ -409,10 +557,14 @@ fn collect_from(root: Widget, win: Widget, title: &str) -> Vec<Item> {
     if root == win || visit(root) {
         root.walk_visible(&mut |c, _| visit(c));
     }
-    // Drop captions already used as a sibling button's label.
+    // Drop captions already used as a sibling button's label, and texts that are part of
+    // an icon button's container label.
     let mut out: Vec<Item> = Vec::new();
     for it in body {
         if !it.is_button && out.iter().any(|b| b.is_button && b.label == it.label) {
+            continue;
+        }
+        if !it.is_button && consumed.iter().any(|c| it.widget != *c && related(it.widget, *c)) {
             continue;
         }
         out.push(it);
@@ -518,6 +670,7 @@ impl Nav {
                 // Development aid, no key needed: the visible tree of every newly
                 // opened window is written next to the log.
                 gui::dump_visible(&crate::mod_dir().join("gui_dump.txt"));
+                dump_items(&self.items);
                 self.announce_window(w);
             }
             return;
@@ -547,6 +700,7 @@ impl Nav {
                 it.weak_label = false;
             }
         }
+        dump_items(&items);
         let old_texts: std::collections::HashSet<String> =
             self.items.iter().filter(|i| !i.is_button).map(|i| i.label.clone()).collect();
         self.items = items;
@@ -647,6 +801,8 @@ impl Nav {
                 self.tip_wait = None;
                 let it = &mut self.items[idx];
                 if it.weak_label {
+                    // The tooltip title often repeats the value ("Gold: 73"); the
+                    // container texts stay in `extra`.
                     it.label = t.lines[0].clone();
                     it.weak_label = false;
                     let spoken = it.spoken();
@@ -786,4 +942,23 @@ fn related(a: Widget, b: Widget) -> bool {
         false
     };
     up(Some(a), b) || up(Some(b), a)
+}
+
+/// Development aid: the item list as the player gets it, next to the GUI dump.
+fn dump_items(items: &[Item]) {
+    use std::fmt::Write;
+    let mut out = String::new();
+    for (i, it) in items.iter().enumerate() {
+        let _ = writeln!(
+            out,
+            "{i:3} [{}] {}{}{} | {} '{}'",
+            it.section,
+            it.label,
+            if it.selected { " (selected)" } else { "" },
+            if it.disabled { " (unavailable)" } else { "" },
+            it.widget.class_name(),
+            it.widget.name()
+        );
+    }
+    let _ = std::fs::write(crate::mod_dir().join("items_dump.txt"), out);
 }
