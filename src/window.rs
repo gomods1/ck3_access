@@ -17,7 +17,6 @@ const TIMER_ID: usize = 0xC3A0;
 static ORIG: AtomicIsize = AtomicIsize::new(0);
 static HWND_MAIN: AtomicIsize = AtomicIsize::new(0);
 static MSG_START: AtomicU32 = AtomicU32::new(0);
-static RAW_COUNT: AtomicU32 = AtomicU32::new(0);
 
 pub fn hwnd() -> HWND {
     HWND_MAIN.load(Ordering::Relaxed) as HWND
@@ -72,18 +71,8 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         crate::on_window_thread_start();
         return 0;
     }
-    if msg == 0x00FF {
-        RAW_COUNT.fetch_add(1, Ordering::Relaxed);
-    }
     match msg {
         WM_KEYDOWN | WM_SYSKEYDOWN | WM_KEYUP | WM_SYSKEYUP => {
-            crate::info!(
-                "msg {msg:#x} vk={:#x} scan={:#x} lp={:#x} raw_so_far={}",
-                wp,
-                (lp >> 16) & 0x1ff,
-                lp as u32,
-                RAW_COUNT.load(Ordering::Relaxed)
-            );
             let down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
             let repeat = down && (lp >> 30) & 1 == 1;
             if crate::input::on_key(wp as u32, down, repeat) {

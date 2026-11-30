@@ -207,6 +207,9 @@ impl Nav {
             self.entered = Instant::now();
             if let Some(w) = win {
                 info!("Active window: {}", w.describe());
+                // Development aid, no key needed: the visible tree of every newly
+                // opened window is written next to the log.
+                gui::dump_visible(&crate::mod_dir().join("gui_dump.txt"));
                 let title = window_title(w);
                 // First focus: the first enabled button after any message text.
                 let first_btn = self.items.iter().position(|i| i.is_button && !i.disabled);

@@ -54,8 +54,15 @@ GUI directly and speaks through Prism. Playbook: `../../starting_points/template
 `game.py start|stop|log` (launch, wait for main menu, tail mod log), `deploy.py` (copy DLLs
 into the game; game must be closed), `keys.py` (SendInput chords to the game window),
 `shot.py` (screenshot), `rtti_dump.py` → `re/rtti.tsv`, `gen_classes.py`, `memscan.py`,
-`dumpobj.py <addr>`, `guitree.py` (external tree dump). In game: Ctrl+Shift+F11 writes
-`binaries\CK3Access\gui_dump.txt` (visible tree with flags/rects/text).
+`dumpobj.py <addr>`, `guitree.py` (external tree dump). In game, every newly opened window
+writes `binaries\CK3Access\gui_dump.txt` (visible tree with flags/rects/text); no key.
+
+## Keys
+
+Only the template's key grammar (section 10.4/12): Tab sections, arrows, Home/End, Enter,
+Backspace, Escape, F1 help, Ctrl+arrows buffers, a few letters for HUD info. **No function-key
+combos or other obscure keys, not even for development** (user, 2026-11-30). Never take
+Insert/CapsLock combos or keys NVDA uses.
 
 ## Pitfalls
 

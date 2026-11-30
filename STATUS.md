@@ -9,7 +9,7 @@ Verified in the running game:
 - `winmm.dll` proxy loads; Prism picks NVDA; "CK3 Access loaded" is spoken.
 - Keys reach the mod via the subclassed WndProc and can be swallowed.
 - GUI tree is read in-process: names, texts, button captions, visibility, rects
-  (Ctrl+Shift+F11 dump matches the screenshot).
+  (the automatic gui_dump.txt matches the screenshot).
 - Generic navigation: the legal popup is announced (title + first text), focus starts on
   OK, Up/Down/Home/End walk its paragraphs and buttons; focus moves the game's hover.
 - Not yet verified: Enter → click (posted mouse down/up) — never pressed because the only
