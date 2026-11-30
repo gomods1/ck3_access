@@ -6,6 +6,7 @@
 pub fn t(key: &'static str) -> &'static str {
     match key {
         "loaded" => "CK3 Access loaded",
+        "steam_overlay" => "The Steam overlay is on and takes Shift+Tab. To move to the previous section with Shift+Tab, turn off the Steam overlay for Crusader Kings III in its Steam properties.",
         "top" => "top",
         "end" => "end",
         "items" => "items",

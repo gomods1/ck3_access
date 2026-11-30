@@ -18,6 +18,7 @@ static ORIG: AtomicIsize = AtomicIsize::new(0);
 static HWND_MAIN: AtomicIsize = AtomicIsize::new(0);
 static MSG_START: AtomicU32 = AtomicU32::new(0);
 static LAST_CURSOR: AtomicIsize = AtomicIsize::new(0);
+static STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub fn hwnd() -> HWND {
     HWND_MAIN.load(Ordering::Relaxed) as HWND
@@ -42,6 +43,30 @@ pub fn find_game_window() -> Option<HWND> {
     let mut h: HWND = std::ptr::null_mut();
     unsafe { EnumWindows(Some(enum_cb), &mut h as *mut HWND as LPARAM) };
     (!h.is_null()).then_some(h)
+}
+
+/// Watchdog (init thread, forever): other code may replace the window procedure (the
+/// Steam overlay does when it opens, and restores the one it saved when it closes,
+/// cutting the mod out). Re-attach whenever ours is not the current one.
+pub fn watch() {
+    loop {
+        std::thread::sleep(std::time::Duration::from_millis(1000));
+        let h = hwnd();
+        if h.is_null() {
+            continue;
+        }
+        let cur = unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetWindowLongPtrW(h, GWLP_WNDPROC) };
+        if cur != wndproc as *const () as usize as isize {
+            warn!("window procedure replaced ({cur:#x}); re-attaching");
+            unsafe {
+                let prev = SetWindowLongPtrW(h, GWLP_WNDPROC, wndproc as *const () as usize as isize);
+                if prev != 0 {
+                    ORIG.store(prev, Ordering::Relaxed);
+                }
+                PostMessageW(h, MSG_START.load(Ordering::Relaxed), 0, 0);
+            }
+        }
+    }
 }
 
 /// Called from the init thread once the window exists.
@@ -69,7 +94,9 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
     }
     if msg != 0 && msg == MSG_START.load(Ordering::Relaxed) {
         SetTimer(h, TIMER_ID, 16, None);
-        crate::on_window_thread_start();
+        if !STARTED.swap(true, Ordering::Relaxed) {
+            crate::on_window_thread_start();
+        }
         return 0;
     }
     if msg == WM_MOUSEMOVE {

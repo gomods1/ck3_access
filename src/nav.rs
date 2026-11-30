@@ -241,19 +241,32 @@ fn count_buttons(w: Widget) -> usize {
 /// some text.
 fn is_row(c: Widget) -> bool {
     let Some(p) = c.parent() else { return false };
-    let (cls, name) = (c.class_name(), c.name());
-    let same = p.children().into_iter().filter(|s| !s.self_hidden() && s.class_name() == cls && s.name() == name).count();
+    let (cls, name, nkids) = (c.class_name(), c.name(), c.children().len());
+    let same = p
+        .children()
+        .into_iter()
+        .filter(|s| !s.self_hidden() && s.class_name() == cls && s.name() == name && s.children().len() == nkids)
+        .count();
     if same < 3 {
         return false;
     }
     let mut buttons = 0;
     let mut portrait = false;
     let mut texts = 0;
+    let mut button_names: Vec<String> = Vec::new();
+    let mut repeated_named = false;
     c.walk_visible(&mut |w, _| {
         if w.is(kind::BUTTON) && !w.transparent() {
             buttons += 1;
             if w.class_name() == "CGuiPortraitButton" {
                 portrait = true;
+            }
+            let n = w.name();
+            if !n.is_empty() {
+                if button_names.contains(&n) {
+                    repeated_named = true; // a list of same-named buttons, not a row
+                }
+                button_names.push(n);
             }
         }
         if w.is(kind::TEXT) && w.text().is_some() {
@@ -261,7 +274,7 @@ fn is_row(c: Widget) -> bool {
         }
         true
     });
-    texts >= 1 && (portrait || buttons >= 2)
+    !repeated_named && texts >= 1 && (portrait || buttons >= 2)
 }
 
 /// The control a row's Enter acts on: its portrait, else its first clickable button.
@@ -1018,7 +1031,7 @@ impl Nav {
         self.index = None;
         self.user_moved = false;
         self.entered = Instant::now();
-        self.message = first_message(&self.items);
+        self.message = if w == HUD { None } else { first_message(&self.items) };
         let mut line = scope_title(w);
         if let Some(m) = &self.message {
             line = format!("{line}. {m}");

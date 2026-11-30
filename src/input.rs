@@ -34,6 +34,12 @@ pub fn on_key(vk: u32, down: bool, repeat: bool) -> bool {
     let shift = held(VK_SHIFT);
     let alt = held(VK_MENU);
 
+    if down && matches!(vk, VK_UP | VK_DOWN | VK_TAB | VK_RETURN) {
+        crate::info!(
+            "nav key {vk:#x} ctrl={ctrl} shift={shift} alt={alt} editing={}",
+            game::gui::editing().is_some()
+        );
+    }
     if let Some(_ed) = game::gui::editing() {
         match vk {
             VK_ESCAPE => {

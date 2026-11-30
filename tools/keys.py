@@ -64,8 +64,12 @@ def focus_game():
         h = hits[0]
         if win32gui.IsIconic(h):
             win32gui.ShowWindow(h, win32con.SW_RESTORE)
+        if win32gui.GetForegroundWindow() == h:
+            return
         try:
-            # Alt tap lets SetForegroundWindow succeed from a background process.
+            # Alt tap lets SetForegroundWindow succeed from a background process. Only
+            # when needed: a lone Alt on the focused window enters Windows' menu mode,
+            # which swallows the next keys.
             send(0x12, False); send(0x12, True)
             win32gui.SetForegroundWindow(h)
         except Exception as e:
@@ -80,6 +84,13 @@ if "--delay" in args:
     delay = float(args[i + 1])
     del args[i:i + 2]
 focus_game()
+_hits = []
+win32gui.EnumWindows(lambda h, _: _hits.append(h) if win32gui.GetClassName(h) == "SDL_app"
+                     and win32gui.GetWindowText(h) == "Crusader Kings III" else None, None)
+if not _hits or win32gui.GetForegroundWindow() != _hits[0]:
+    # Never type into whatever else is in front (the user may be working there).
+    print("game window is not in front; no keys sent")
+    sys.exit(2)
 for chord in args:
     keys = [vk_of(k) for k in chord.split("+")]
     for k in keys:

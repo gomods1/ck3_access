@@ -67,10 +67,15 @@ impl MapCursor {
         let i = match self.cur {
             Some(i) => i,
             None => {
-                // No camera position reader yet: start at the median province (central).
-                let mut ids: Vec<usize> = (0..self.provinces.len()).collect();
-                ids.sort_by_key(|&k| self.provinces[k].x);
-                ids[ids.len() / 2]
+                // Start at the province nearest to where the camera looks.
+                let (lx, ly) = map::camera_look_at().unwrap_or((0.0, 0.0));
+                (0..self.provinces.len())
+                    .min_by_key(|&k| {
+                        let p = self.provinces[k];
+                        let (dx, dy) = (p.x as f32 - lx, p.y as f32 - ly);
+                        (dx * dx + dy * dy) as i64
+                    })
+                    .unwrap_or(0)
             }
         };
         self.go(i);

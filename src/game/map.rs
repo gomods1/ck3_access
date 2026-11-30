@@ -79,6 +79,24 @@ fn camera_controller() -> Option<usize> {
     mem::ptr(r + 0x88)
 }
 
+const HANDLER_CAMERA: usize = 0x6D0;
+const RVA_GAME_CAMERA_VT: usize = 0x4B2_2350;
+const CAM_LOOK_X: usize = 0x1AC;
+const CAM_LOOK_Y: usize = 0x1B4;
+
+/// Where the camera looks, in province coordinates. Verified 2026-11-30: after panning
+/// to province (3500, 2543) CGameCamera +0x1AC/+0x1B4 read 3500.0 / 2543.0; the
+/// interface handler (camera controller) holds the camera at +0x6D0.
+pub fn camera_look_at() -> Option<(f32, f32)> {
+    let cc = camera_controller()?;
+    let cam = mem::ptr(cc + HANDLER_CAMERA)?;
+    if mem::ptr(cam)? != mem::base() + RVA_GAME_CAMERA_VT {
+        warn!("map: camera has unexpected vtable");
+        return None;
+    }
+    Some((mem::read::<f32>(cam + CAM_LOOK_X)?, mem::read::<f32>(cam + CAM_LOOK_Y)?))
+}
+
 /// Pan the camera so (x, y) (map pixels) is centred. Window thread only.
 pub fn pan_to(x: i32, y: i32) -> bool {
     let Some(cc) = camera_controller() else {

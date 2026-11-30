@@ -16,23 +16,31 @@ mx = int(sys.argv[3]) if len(sys.argv) > 3 else 60
 here = Path(__file__).parent
 
 
-def last_spoken():
+def spoken():
     lines = LOG.read_text(encoding="utf-8", errors="replace").splitlines()
-    for l in reversed(lines):
-        if "Spoke: " in l:
-            return l.split("Spoke: ", 1)[1]
-    return ""
+    return [l.split("Spoke: ", 1)[1] for l in lines if "Spoke: " in l]
+
+
+def last_spoken():
+    s = spoken()
+    return s[-1] if s else ""
 
 
 subprocess.run([sys.executable, str(here / "keys.py")])  # focus the game
 prev = None
 for _ in range(mx):
-    subprocess.run([sys.executable, str(here / "keys.py"), key, "--delay", "0.05"])
+    before = len(spoken())
+    r = subprocess.run([sys.executable, str(here / "keys.py"), key, "--delay", "0.05"])
+    if r.returncode == 2:
+        print("game not in front; stopped")
+        sys.exit(2)
     time.sleep(0.45)
-    s = last_spoken()
-    if pat.search(s):
-        print("found:", s.encode("ascii", "replace").decode())
+    new = spoken()[before:]
+    hit = next((x for x in new if pat.search(x)), None)
+    if hit:
+        print("found:", hit.encode("ascii", "replace").decode())
         sys.exit(0)
+    s = new[-1] if new else last_spoken()
     if s == prev and s.startswith(("end,", "top,")):
         break
     prev = s
