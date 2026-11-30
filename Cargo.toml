@@ -1,0 +1,31 @@
+[package]
+name = "ck3access"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+# Built as winmm.dll: the game loads it from its binaries folder in place of the
+# system winmm.dll, whose exports we forward (see build.rs).
+name = "winmm"
+crate-type = ["cdylib"]
+
+[dependencies]
+sha2 = "0.10"
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_System_LibraryLoader",
+    "Win32_System_SystemServices",
+    "Win32_System_Threading",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_Kernel",
+    "Win32_System_Memory",
+    "Win32_System_ProcessStatus",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_Graphics_Gdi",
+] }
+
+[profile.release]
+debug = 1
+panic = "abort"

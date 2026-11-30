@@ -1,0 +1,97 @@
+//! Gets the mod onto the game's window thread: subclasses the SDL window, runs a
+//! ~60 Hz WM_TIMER tick there, and sees keyboard messages before SDL does.
+
+use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering};
+
+use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows_sys::Win32::System::Threading::GetCurrentProcessId;
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    CallWindowProcW, EnumWindows, GetClassNameW, GetWindowThreadProcessId, PostMessageW,
+    RegisterWindowMessageW, SetTimer, SetWindowLongPtrW, GWLP_WNDPROC, WM_KEYDOWN, WM_KEYUP,
+    WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER, WNDPROC,
+};
+
+use crate::{info, warn};
+
+const TIMER_ID: usize = 0xC3A0;
+static ORIG: AtomicIsize = AtomicIsize::new(0);
+static HWND_MAIN: AtomicIsize = AtomicIsize::new(0);
+static MSG_START: AtomicU32 = AtomicU32::new(0);
+static RAW_COUNT: AtomicU32 = AtomicU32::new(0);
+
+pub fn hwnd() -> HWND {
+    HWND_MAIN.load(Ordering::Relaxed) as HWND
+}
+
+unsafe extern "system" fn enum_cb(h: HWND, out: LPARAM) -> i32 {
+    let mut pid = 0u32;
+    GetWindowThreadProcessId(h, &mut pid);
+    if pid != GetCurrentProcessId() {
+        return 1;
+    }
+    let mut buf = [0u16; 64];
+    let n = GetClassNameW(h, buf.as_mut_ptr(), 64) as usize;
+    if String::from_utf16_lossy(&buf[..n]) == "SDL_app" {
+        *(out as *mut HWND) = h;
+        return 0;
+    }
+    1
+}
+
+pub fn find_game_window() -> Option<HWND> {
+    let mut h: HWND = std::ptr::null_mut();
+    unsafe { EnumWindows(Some(enum_cb), &mut h as *mut HWND as LPARAM) };
+    (!h.is_null()).then_some(h)
+}
+
+/// Called from the init thread once the window exists.
+pub fn install(h: HWND) {
+    unsafe {
+        let name: Vec<u16> = "CK3Access_Start\0".encode_utf16().collect();
+        MSG_START.store(RegisterWindowMessageW(name.as_ptr()), Ordering::Relaxed);
+        HWND_MAIN.store(h as isize, Ordering::Relaxed);
+        let prev = SetWindowLongPtrW(h, GWLP_WNDPROC, wndproc as *const () as usize as isize);
+        if prev == 0 {
+            warn!("SetWindowLongPtrW failed; mod inactive");
+            return;
+        }
+        ORIG.store(prev, Ordering::Relaxed);
+        // SetTimer must be called by the thread that owns the window.
+        PostMessageW(h, MSG_START.load(Ordering::Relaxed), 0, 0);
+        info!("Subclassed game window {:?}", h);
+    }
+}
+
+unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if msg == WM_TIMER && wp == TIMER_ID {
+        crate::tick();
+        return 0;
+    }
+    if msg != 0 && msg == MSG_START.load(Ordering::Relaxed) {
+        SetTimer(h, TIMER_ID, 16, None);
+        crate::on_window_thread_start();
+        return 0;
+    }
+    if msg == 0x00FF {
+        RAW_COUNT.fetch_add(1, Ordering::Relaxed);
+    }
+    match msg {
+        WM_KEYDOWN | WM_SYSKEYDOWN | WM_KEYUP | WM_SYSKEYUP => {
+            crate::info!(
+                "msg {msg:#x} vk={:#x} scan={:#x} lp={:#x} raw_so_far={}",
+                wp,
+                (lp >> 16) & 0x1ff,
+                lp as u32,
+                RAW_COUNT.load(Ordering::Relaxed)
+            );
+            let down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
+            let repeat = down && (lp >> 30) & 1 == 1;
+            if crate::input::on_key(wp as u32, down, repeat) {
+                return 0; // claimed by the mod: the game never sees it
+            }
+        }
+        _ => {}
+    }
+    let orig: WNDPROC = std::mem::transmute(ORIG.load(Ordering::Relaxed));
+    CallWindowProcW(orig, h, msg, wp, lp)
+}
