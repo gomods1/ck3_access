@@ -1,54 +1,63 @@
 # STATUS
 
-## Current state (2026-11-30, session 1, late)
+## Current state (2026-11-30, session 1, end)
 
-Game build 1.21.0. Mod 0.1.0. Test save: `Documents\Paradox Interactive\Crusader Kings III\save games\Duke_Vratislav_II_of_Bohemia_1066_09_15.ck3`
-(launch straight into it with `python tools/game.py start -continuelastsave`). User Agreement and Privacy Policy
-accepted by the user's decision (2026-11-30).
+Game build 1.21.0. Mod 0.1.0. Test save: the latest in `Documents\Paradox Interactive\Crusader Kings III\save games`
+(an autosave of 1 Jan 1067, Duke Vratislav II of Bohemia); launch straight into it with
+`python tools/game.py start -continuelastsave`. User Agreement and Privacy Policy accepted by the user's decision.
+
+Principle (user, 2026-11-30): no per-screen code. Every fix is a generic rule over the Jomini widget tree, so DLC
+windows inherit it. Per-screen data is limited to optional window names (loc.rs) and the HUD section map.
 
 Verified in the running game:
-- Loading (winmm proxy), Prism/NVDA speech, key interception.
-- Generic window navigation (any Jomini window): title + message on open, Up/Down/Home/End, Tab sections
-  (tab bars first, lists of same-named templates, header controls last), modal popups inside windows,
-  content changes (keeps focus, speaks new text), selected items ("selected"), unavailable buttons.
-- Clicks through the game's own button handlers (no mouse): menus, encyclopedia, bookmarks, character pick,
-  Start, event options, save game, settings.
-- Virtual pointer (CPdxMouseSdl mode 1): hover + tooltips follow focus; tooltip owner checked via the active
-  tooltip stack; tooltip lines go to the Item review buffer (Ctrl+Up/Down; Ctrl+Left/Right switch buffers).
-  Icon buttons named by tooltip title; real mouse movement hands the pointer back.
-- Labels from container names, shortcut names, row titles; text groups (gold "73, +12.4").
-- Controls: checkboxes (state + toggle echo), sliders (Left/Right), dropdown value, editboxes (Enter to edit,
-  typed characters echoed, Escape/Up/Down/Tab leave).
-- In game: HUD pseudo-window "Map" with sections (Time, Resources, Alerts, Windows, Messages, Your character,
-  Tools, Map modes). Events announced with focus on the first option. Toasts and message feed announced.
-- Right click on focused item: Applications key or Shift+Enter (not yet tested on a character).
-- Lists: repeated rows (character finder) are one item each; moving past the visible rows scrolls the list
-  through the game's scrollbar routine (one row at a time) and continues.
-- Map cursor (first section of the map view): arrows move between provinces by direction (north up), the
-  camera follows (game's pan routine), the game's map tooltip at screen centre is read (realm/county name
-  first, rest in the Item buffer). Enter = left click on the map (opens what a click opens), Applications =
-  right click (army move – untested). Starts at the province nearest the camera.
-- Window procedure watchdog re-attaches the mod if something (Steam overlay) replaces it.
-- Right click (Applications) on a character portrait opens the interaction menu (verified on a foreign
-  ruler: "Too far away to interact with", Diplomacy/Hostile categories).
-- Military window and army window read correctly; Raise All Armies works. In game every window also
-  offers the map cursor as its last section (army moves: select army, Tab to Map cursor, move, Applications)
-  – built, NOT yet tested (testing stopped: game window could not be brought to front).
+- Loading (winmm proxy), Prism/NVDA speech, key interception; window-procedure watchdog (Steam overlay).
+- Any window: title + message on open; Up/Down/Home/End (Home/End within the section); Tab sections (tab bars
+  first, lists, header controls last, one section per extra window beside it); modal popups inside windows;
+  content changes keep focus and speak new text; "selected", "unavailable".
+- Activation through the game's own handlers (no mouse, no coordinates): buttons (press/release vtable slots),
+  right click (Applications / Shift+Enter: interaction menu on portraits), dropdowns (open via the dropdown's
+  press handler, choose via its select routine 0x41258F0, focus returns with the new value), editboxes (focus
+  via context +0x100 + focus-in handler; typing echoed; Escape/Up/Down/Tab leave), sliders (Left/Right),
+  checkboxes (state + toggle echo), list scrolling (scrollbar routine, row by row).
+- Virtual pointer (CPdxMouseSdl mode 1): hover and tooltips follow focus; tooltip ownership from the active
+  tooltip stack; tooltip lines in the Item buffer (Ctrl+Up/Down; Ctrl+Left/Right switch buffers); icon
+  buttons and bare numbers named by tooltip title (weak labels).
+- Grouping: rows of repeated lists, character cards (one item per portrait, its controls after it), text groups
+  (gold "73, +12.4"), labels from container/shortcut names and row titles.
+- In game: map view = Map cursor + HUD sections (Time, Resources, Alerts, Windows, Messages, Your character,
+  Tools, Map modes). Every in-game window also offers the map cursor as its last section.
+- Map cursor: arrows between provinces (north up), camera follows (game's pan routine), map tooltip at screen
+  centre read; Enter = left click (verified: opens the ruler), Applications = right click (verified: army move,
+  "Moving: 9 days left").
+- Events (focus on first option, option tooltips), toasts and message feed (spoken once, Events buffer).
+- Performance: per-scan memo + 40 ms scan budget; worst scan 68 ms (encyclopedia was 18 s before).
+- Coverage sweep (tools/sweep.py, re/sweep.md): character 26 unnamed/50 weak of 77 items, court 23/25 of 38,
+  council 12/23 of 33, intrigue 6/10 of 16; realm, military, trade, decisions, factions, encyclopedia good.
 
-Half-done / known issues:
-- Several windows open at once (character finder + filters) – only the frontmost is navigable.
-- Dropdown lists (opening and choosing) untested.
-- Portraits in events speak a tooltip-derived or guessed name.
-- Load times vary 15 s – 6 min (not caused by the mod: ticks are fast; cause unknown). The game is busy for
-  a while after loading a save; keys sent then are lost.
-- Steam overlay takes Shift+Tab (and F12). The mod says so at startup; previous-section needs the overlay off.
-- Testing: tools/keys.py refuses to send keys unless the game is in front (the user may be using the PC).
+Known issues:
+- Weak labels (portraits, coats of arms, icon buttons) are only named ~0.25 s after focus (tooltip).
+- Map cursor speaks the realm name in the political map mode; county names would be better.
+- Very large windows (encyclopedia) are truncated to what fits the scan budget; use their search field.
+- Speed buttons all learn the same tooltip title ("Game Speed: Normal").
+- Steam overlay takes Shift+Tab and F12 (mod warns at startup; user should turn the overlay off for CK3).
+- Load times vary 15 s - 6 min (not the mod); keys sent while the game is busy after loading are lost.
+- tools/keys.py posts messages to the game window only (no global input): safe while the user works.
+  Posted keys carry modifiers in lParam bits 25-27, which the mod honours.
 
-## Next steps
+## Next steps (in order)
 
-1. Dropdown lists; right click on characters (interaction menu); test army move with right click on map.
-2. Map cursor polish: county names (not only realm) in the first line, jump keys (capital, next army),
-   neighbours by real adjacency instead of direction cones.
-3. HUD quick keys for standing info (date/speed, gold...) avoiding the game's letter bindings.
-4. Screen inventory pass over game/gui (SCREENS.md) and per-window names in loc.rs.
-5. Localization of mod strings (all CK3 languages) before release; settings screen for the mod.
+1. Prefetch tooltip names: when a window opens, hover each weak-labelled item in the background (virtual
+   pointer) and store the tooltip title, so items are named before the player reaches them. Then rerun the
+   sweep (tools/sweep.py) and fix the next biggest generic pattern.
+2. Map cursor: county (and holding) name first, realm second (from the map tooltip in a county map mode or from
+   game data); jump keys within the cursor (capital, armies); adjacency instead of direction cones.
+3. Sweep the windows without a plain key (alt+ shortcuts, outliner, title finder V, situations, activities,
+   royal court, holding/county view, war view) and the remaining frontend screens (load, ruler designer, game
+   rules, multiplayer out of scope).
+4. Help: context help for the current window (key per template: F1 conflicts with the game's character window –
+   decide with the user), and a list of the mod's keys.
+5. Mod settings screen in the game's settings UI (verbosity, tooltip auto-read, map cursor options).
+6. Port the old mod's "must keep" content (docs/OLD_MOD_FEATURES.md §18) where the game lacks the info.
+7. Localization of mod strings into all CK3 languages; release packaging (winmm.dll + CK3Access folder),
+   README with install steps and the Steam overlay note.
+8. Full playthrough (PLAYTEST.md): succession, war, peace, marriage, schemes, activities, death of the ruler.
