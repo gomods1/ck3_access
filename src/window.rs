@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows_sys::Win32::System::Threading::GetCurrentProcessId;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CallWindowProcW, EnumWindows, GetCursorPos, WM_MOUSEMOVE, GetClassNameW, GetWindowThreadProcessId, PostMessageW,
+    CallWindowProcW, EnumWindows, GetCursorPos, WM_CHAR, WM_MOUSEMOVE, GetClassNameW, GetWindowThreadProcessId, PostMessageW,
     RegisterWindowMessageW, SetTimer, SetWindowLongPtrW, GWLP_WNDPROC, WM_KEYDOWN, WM_KEYUP,
     WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER, WNDPROC,
 };
@@ -83,6 +83,14 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         if last != 0 && ((pt.x - lx).abs() > 3 || (pt.y - ly).abs() > 3) {
             crate::with_nav(|n| n.on_real_mouse_move());
         }
+    }
+    if msg == WM_CHAR {
+        let r = {
+            let orig: WNDPROC = std::mem::transmute(ORIG.load(Ordering::Relaxed));
+            CallWindowProcW(orig, h, msg, wp, lp)
+        };
+        crate::input::on_char(wp as u32);
+        return r;
     }
     match msg {
         WM_KEYDOWN | WM_SYSKEYDOWN | WM_KEYUP | WM_SYSKEYUP => {

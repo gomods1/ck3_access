@@ -9,14 +9,17 @@
 //!   Left / Right            adjust a slider (otherwise same as Up / Down)
 //!   Enter                   activate the focused item
 //!   Applications, Shift+Enter  right click the focused item (interaction menu)
+//! While an editbox has keyboard focus (Enter on it, or the game focused it), typing,
+//! Left/Right, Home/End, Backspace/Delete and Enter go to the game; typed characters are
+//! echoed; Escape leaves the editbox; Up/Down/Tab leave it and navigate.
 //!   Ctrl+Up / Ctrl+Down     review buffer: deeper / back toward the top
 //!   Ctrl+Left / Ctrl+Right  previous / next review buffer
 
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, VK_APPS, VK_CONTROL, VK_DOWN, VK_END, VK_HOME, VK_LEFT, VK_MENU, VK_RIGHT, VK_RETURN, VK_SHIFT, VK_TAB, VK_UP,
+    GetKeyState, VK_APPS, VK_CONTROL, VK_ESCAPE, VK_DOWN, VK_END, VK_HOME, VK_LEFT, VK_MENU, VK_RIGHT, VK_RETURN, VK_SHIFT, VK_TAB, VK_UP,
 };
 
-use crate::{game, with_nav};
+use crate::{game, loc, speech, with_nav};
 
 fn held(vk: u16) -> bool {
     unsafe { GetKeyState(vk as i32) < 0 }
@@ -31,6 +34,25 @@ pub fn on_key(vk: u32, down: bool, repeat: bool) -> bool {
     let shift = held(VK_SHIFT);
     let alt = held(VK_MENU);
 
+    if let Some(_ed) = game::gui::editing() {
+        match vk {
+            VK_ESCAPE => {
+                if down {
+                    game::actions::unfocus_editbox();
+                    speech::say(loc::t("done_editing"), false);
+                    with_nav(|n| n.after_editing());
+                }
+                return true;
+            }
+            VK_UP | VK_DOWN | VK_TAB if !ctrl => {
+                if down {
+                    game::actions::unfocus_editbox();
+                }
+                // fall through to navigation below
+            }
+            _ => return false, // the game types it
+        }
+    }
     if ctrl && !alt && !shift && matches!(vk, VK_UP | VK_DOWN | VK_LEFT | VK_RIGHT) {
         if down {
             crate::with_buffers(|b| match vk {
@@ -81,4 +103,18 @@ pub fn on_key(vk: u32, down: bool, repeat: bool) -> bool {
         }
         true
     })
+}
+
+/// WM_CHAR while an editbox is focused: echo the typed character (after the game got it).
+pub fn on_char(ch: u32) {
+    if game::gui::editing().is_none() {
+        return;
+    }
+    if let Some(c) = char::from_u32(ch) {
+        if c == ' ' {
+            speech::say(loc::t("space"), true);
+        } else if !c.is_control() {
+            speech::say(&c.to_string(), true);
+        }
+    }
 }

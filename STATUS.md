@@ -1,34 +1,39 @@
 # STATUS
 
-## Current state (2026-11-30, session 1)
+## Current state (2026-11-30, session 1, late)
 
-Game build 1.21.0 (sha256 859f0d38…). Mod 0.1.0. No saves yet; the game had never been run
-before this session. User Agreement popup is still unaccepted (user's decision).
+Game build 1.21.0. Mod 0.1.0. Test save: `Documents\Paradox Interactive\Crusader Kings III\save games\Duke_Vratislav_II_of_Bohemia_1066_09_15.ck3`
+(launch straight into it with `python tools/game.py start -continuelastsave`). User Agreement and Privacy Policy
+accepted by the user's decision (2026-11-30).
 
 Verified in the running game:
-- `winmm.dll` proxy loads; Prism picks NVDA; "CK3 Access loaded" is spoken.
-- Keys reach the mod via the subclassed WndProc and can be swallowed.
-- GUI tree is read in-process: names, texts, button captions, visibility, rects
-  (the automatic gui_dump.txt matches the screenshot).
-- Generic navigation: the legal popup is announced (title + first text), focus starts on
-  OK, Up/Down/Home/End walk its paragraphs and buttons; focus moves the game's hover.
-- Not yet verified: Enter → click (posted mouse down/up) — never pressed because the only
-  open target was the agreement's OK.
+- Loading (winmm proxy), Prism/NVDA speech, key interception.
+- Generic window navigation (any Jomini window): title + message on open, Up/Down/Home/End, Tab sections
+  (tab bars first, lists of same-named templates, header controls last), modal popups inside windows,
+  content changes (keeps focus, speaks new text), selected items ("selected"), unavailable buttons.
+- Clicks through the game's own button handlers (no mouse): menus, encyclopedia, bookmarks, character pick,
+  Start, event options, save game, settings.
+- Virtual pointer (CPdxMouseSdl mode 1): hover + tooltips follow focus; tooltip owner checked via the active
+  tooltip stack; tooltip lines go to the Item review buffer (Ctrl+Up/Down; Ctrl+Left/Right switch buffers).
+  Icon buttons named by tooltip title; real mouse movement hands the pointer back.
+- Labels from container names, shortcut names, row titles; text groups (gold "73, +12.4").
+- Controls: checkboxes (state + toggle echo), sliders (Left/Right), dropdown value, editboxes (Enter to edit,
+  typed characters echoed, Escape/Up/Down/Tab leave).
+- In game: HUD pseudo-window "Map" with sections (Time, Resources, Alerts, Windows, Messages, Your character,
+  Tools, Map modes). Events announced with focus on the first option. Toasts and message feed announced.
+- Right click on focused item: Applications key or Shift+Enter (not yet tested on a character).
 
 Half-done / known issues:
-- Main menu window title is the raw widget name ("mainmenu panel bottom"); first focus
-  lands on a portrait button. Needs a main-menu handler / name table.
-- Long texts are split into 3-sentence rows; paragraph splitting should use the text's
-  own line breaks.
-- No sections (Tab), no buffers (Ctrl+arrows), no tooltip reading yet.
+- Several windows open at once (character finder + filters) – only the frontmost is navigable.
+- Dropdown lists (opening and choosing) untested.
+- Portraits in events speak a tooltip-derived or guessed name.
+- Load times vary 15 s – 6 min (not caused by the mod: ticks are fast; cause unknown).
 
 ## Next steps
 
-1. User accepts the agreement (Enter on OK) — first real test of click activation.
-2. Main menu: proper names (localized, from the game's own texts), order, first focus.
-3. Tooltips: hover → read `_tooltip_root_` → details buffer (Ctrl+Up) for the focused item.
-4. Sections (Tab) from the tree structure; key-claim gating so arrows still pan the map in game.
-5. Extract `shortcuts.shortcuts` default bindings into CLAUDE.md before choosing more keys.
-6. Screen inventory (`SCREENS.md`) from game/gui file list + runtime; new game flow
-   (bookmarks, character select) next.
-7. Find the button click handler (vtable of CPdxGuiButtonBase) to replace posted clicks.
+1. Multiple visible windows as sections; dropdown lists; right click on characters (interaction menu).
+2. Map cursor: province data from map files, camera centring, map tooltip via virtual pointer, click/right click
+   at screen centre (army moves). See notes in CLAUDE.md.
+3. HUD quick keys for standing info (date/speed, gold...) avoiding the game's letter bindings.
+4. Screen inventory pass over game/gui (SCREENS.md) and per-window names in loc.rs.
+5. Localization of mod strings (all CK3 languages) before release; settings screen for the mod.

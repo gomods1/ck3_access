@@ -611,7 +611,23 @@ fn collect_from(root: Widget, win: Widget, title: &str) -> Vec<Item> {
             });
             return false; // a button's texts are its label
         }
-        if c.is(kind::TEXT) && !c.is(kind::EDITBOX) {
+        if c.is(kind::EDITBOX) {
+            let label = prev_title(c).unwrap_or_else(|| humanize(&c.name()));
+            dest.push(Item {
+                widget: c,
+                label,
+                is_button: true,
+                disabled: false,
+                weak_label: false,
+                selected: false,
+                section: String::new(),
+                extra: c.text().unwrap_or_default(),
+                checked: None,
+                role: "edit",
+            });
+            return false;
+        }
+        if c.is(kind::TEXT) {
             if consumed.iter().any(|g| related(c, *g)) {
                 return true;
             }
@@ -1084,6 +1100,12 @@ impl Nav {
             return;
         }
         info!("Activate {}", it.widget.describe());
+        if it.role == "edit" {
+            if actions::focus_editbox(it.widget) {
+                speech::say(loc::t("editing"), false);
+            }
+            return;
+        }
         if !actions::click(it.widget, MouseButton::Left) {
             info!("click not handled");
         }
@@ -1138,11 +1160,25 @@ impl Nav {
             speech::say(loc::t(if on { "checked" } else { "not_checked" }), false);
             return;
         }
+        if w.is(kind::EDITBOX) {
+            return;
+        }
         let value = w.parent().map(texts_of_subtree).unwrap_or_default().join(", ");
         if let Some(it) = self.index.and_then(|i| self.items.get_mut(i)).filter(|it| it.widget == w) {
             it.extra = value.clone();
         }
         speech::say(&value, false);
+    }
+
+    /// Leaving an editbox: re-read its text as the item's value.
+    pub fn after_editing(&mut self) {
+        if let Some(it) = self.index.and_then(|i| self.items.get_mut(i)) {
+            if it.role == "edit" {
+                it.extra = it.widget.text().unwrap_or_default();
+                let s = it.spoken();
+                speech::say(&s, false);
+            }
+        }
     }
 
     pub fn repeat(&self) {

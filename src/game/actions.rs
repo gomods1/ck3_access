@@ -68,6 +68,56 @@ pub fn click(w: Widget, button: MouseButton) -> bool {
     handled
 }
 
+const RVA_GUI_CONTEXT: usize = 0x68B_3B60;
+const CTX_KEYBOARD_FOCUS: usize = 0x100;
+const SLOT_FOCUS_IN: usize = 40;
+const SLOT_FOCUS_OUT: usize = 41;
+const RVA_EDIT_FOCUS_IN: usize = 0x411_DCA0;
+const RVA_EDIT_FOCUS_OUT: usize = 0x411_DF50;
+
+type FocusIn = unsafe extern "system" fn(this: usize, event: *mut u8);
+type FocusOut = unsafe extern "system" fn(this: usize);
+
+/// Give an editbox keyboard focus (what clicking it does): the GUI context's focus
+/// pointer (+0x100) plus the editbox's focus-in handler (slot 40, RVA 0x411DCA0; it
+/// reads only event+0x18, the focus reason, which enables select-all for 1/2).
+pub fn focus_editbox(w: Widget) -> bool {
+    if !w.is(kind::EDITBOX) {
+        return false;
+    }
+    let Some(ctx) = mem::ptr(mem::base() + RVA_GUI_CONTEXT) else { return false };
+    let Some(f) = handler(w, SLOT_FOCUS_IN, RVA_EDIT_FOCUS_IN) else { return false };
+    unfocus_editbox();
+    unsafe {
+        std::ptr::write_unaligned((ctx + CTX_KEYBOARD_FOCUS) as *mut usize, w.0);
+        let mut ev = [0u8; 0x80];
+        let fi: FocusIn = std::mem::transmute(f as usize);
+        fi(w.0, ev.as_mut_ptr());
+    }
+    info!("editbox focused {}", w.describe());
+    true
+}
+
+/// Take keyboard focus away from the editbox that has it (slot 41, RVA 0x411DF50).
+pub fn unfocus_editbox() {
+    let Some(ctx) = mem::ptr(mem::base() + RVA_GUI_CONTEXT) else { return };
+    let Some(old) = mem::ptr(ctx + CTX_KEYBOARD_FOCUS).and_then(Widget::from_ptr) else { return };
+    if !old.is(kind::EDITBOX) {
+        return;
+    }
+    let Some(vt) = mem::ptr(old.0) else { return };
+    let Some(f) = mem::ptr(vt + 8 * SLOT_FOCUS_OUT) else { return };
+    if f != mem::base() + RVA_EDIT_FOCUS_OUT {
+        warn!("editbox focus-out slot mismatch");
+        return;
+    }
+    unsafe {
+        let fo: FocusOut = std::mem::transmute(f);
+        fo(old.0);
+        std::ptr::write_unaligned((ctx + CTX_KEYBOARD_FOCUS) as *mut usize, 0);
+    }
+}
+
 /// Every tick: deliver a pending release.
 pub fn pump() {
     let Some((w, button)) = PENDING_RELEASE.lock().unwrap().take() else { return };

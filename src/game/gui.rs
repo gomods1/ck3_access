@@ -45,6 +45,21 @@ pub fn tooltip_root() -> Option<Widget> {
     Widget::from_ptr(mem::ptr(context()? + CTX_TOOLTIP_ROOT)?)
 }
 
+const CTX_KEYBOARD_FOCUS: usize = 0x100;
+const EDIT_HAS_FOCUS: usize = 0x4AF;
+
+/// The widget with keyboard focus (an editbox being typed into), if any. Verified
+/// 2026-11-30: the character finder's auto-focused 'text_filter' editbox.
+pub fn keyboard_focus() -> Option<Widget> {
+    Widget::from_ptr(mem::ptr(context()? + CTX_KEYBOARD_FOCUS)?)
+}
+
+/// True while an editbox has keyboard focus (typing goes to the game).
+pub fn editing() -> Option<Widget> {
+    let w = keyboard_focus()?;
+    (w.is(kind::EDITBOX) && !w.self_hidden() && mem::read::<u8>(w.0 + EDIT_HAS_FOCUS).unwrap_or(0) != 0).then_some(w)
+}
+
 /// The widget the game currently considers hovered by the mouse.
 pub fn hovered() -> Option<Widget> {
     Widget::from_ptr(mem::ptr(context()? + CTX_HOVERED)?)
