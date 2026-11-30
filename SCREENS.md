@@ -2,10 +2,11 @@
 
 | Screen | Widget (name in tree) | Layer | Focus model | Status | Notes |
 |---|---|---|---|---|---|
-| Legal document (first run) | `legal_docs_viewer` | confirmation | tier C | announced, navigable (not verified: OK not pressed) | text is one Textbox in a ScrollArea |
+| Legal documents (first run: User Agreement, then Privacy Policy) | `legal_docs_viewer` (game/gui/pdx_account/legal_docs_viewer.gui) | confirmation | tier C | navigable; OK verified 2026-11-30 | native game GUI. Same window shows each document in turn; mod re-announces on content change. Text is one Textbox in a ScrollArea |
 | Main menu | `mainmenu_panel_bottom` | `_layer_` | tier C | announced (raw name) | buttons: continue(_disabled), new_game, load(_disabled), host/join, exit, achievements, encyclopedia, credits, account, settings |
 | Settings | `jomini_settings_window` | confirmation | | not started | |
-| Login / account | `login_window` | confirmation | | not started | |
+| Login / account | `login_window`, `create_account_window` (gui/pdx_account) | confirmation | | not started | native game GUI; part of the mod |
+| Paradox Launcher | separate process `launcher/dowser.exe` (Electron) | — | — | not checked | NOT game GUI. Mod's tools launch ck3.exe directly. Must check what a player gets from Steam's Play button and either make the launcher work or document how to skip it |
 | Load game | `mainmenu_load`, `save_game_window` | | | not started | |
 | Bookmarks / new game | `frontend_bookmarks` | `_layer_` | | not started | |
 | Game rules | `game_rules` | confirmation | | not started | |

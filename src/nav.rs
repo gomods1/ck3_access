@@ -38,12 +38,17 @@ pub struct Nav {
     last_scan: Instant,
     entered: Instant,
     candidate: Option<Widget>,
+    message: Option<String>,
+}
+
+fn first_message(items: &[Item]) -> Option<String> {
+    items.iter().find(|i| !i.is_button).map(|i| i.label.clone())
 }
 
 impl Nav {
     pub fn new() -> Self {
         let t = Instant::now();
-        Nav { window: None, items: Vec::new(), index: None, last_scan: t, entered: t, candidate: None }
+        Nav { window: None, items: Vec::new(), index: None, last_scan: t, entered: t, candidate: None, message: None }
     }
 }
 
@@ -203,39 +208,46 @@ impl Nav {
         if win != self.window {
             self.window = win;
             self.items = win.map(collect_items).unwrap_or_default();
-            self.index = None;
-            self.entered = Instant::now();
             if let Some(w) = win {
                 info!("Active window: {}", w.describe());
                 // Development aid, no key needed: the visible tree of every newly
                 // opened window is written next to the log.
                 gui::dump_visible(&crate::mod_dir().join("gui_dump.txt"));
-                let title = window_title(w);
-                // First focus: the first enabled button after any message text.
-                let first_btn = self.items.iter().position(|i| i.is_button && !i.disabled);
-                let message: Vec<String> =
-                    self.items.iter().filter(|i| !i.is_button).take(1).map(|i| i.label.clone()).collect();
-                let mut line = title;
-                for m in message {
-                    line = format!("{line}. {m}");
-                }
-                speech::say(&line, false);
-                if let Some(i) = first_btn {
-                    self.focus(i, true);
-                }
+                self.announce_window(w);
             }
             return;
         }
-        // Same window: refresh items, keep focus on the same widget.
+        // Same window: refresh items, keep focus on the same widget. If the window's
+        // message changed (a dialog showing its next page), announce it like a new window.
         if let Some(w) = self.window {
             let new_items = collect_items(w);
             let cur = self.index.and_then(|i| self.items.get(i)).map(|i| i.widget);
             if new_items.len() != self.items.len()
                 || new_items.iter().zip(&self.items).any(|(a, b)| a.widget != b.widget || a.label != b.label)
             {
-                self.index = cur.and_then(|c| new_items.iter().position(|i| i.widget == c));
                 self.items = new_items;
+                if first_message(&self.items) != self.message {
+                    info!("Window content changed: {}", w.describe());
+                    self.announce_window(w);
+                } else {
+                    self.index = cur.and_then(|c| self.items.iter().position(|i| i.widget == c));
+                }
             }
+        }
+    }
+
+    /// Title, then the window's message, then the first focus (template rule 20).
+    fn announce_window(&mut self, w: Widget) {
+        self.index = None;
+        self.entered = Instant::now();
+        self.message = first_message(&self.items);
+        let mut line = window_title(w);
+        if let Some(m) = &self.message {
+            line = format!("{line}. {m}");
+        }
+        speech::say(&line, false);
+        if let Some(i) = self.items.iter().position(|i| i.is_button && !i.disabled) {
+            self.focus(i, true);
         }
     }
 
