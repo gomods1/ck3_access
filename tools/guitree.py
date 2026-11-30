@@ -75,14 +75,49 @@ def walk(w, depth, maxdepth, out):
             walk(ch, depth + 1, maxdepth, out)
 
 
+def visible(w):
+    return p.pm.read_uint(w + 0xD0) & 0x18 == 0
+
+
+def walk_visible(w, depth, out):
+    out.append("  " * depth + line(w))
+    for ch in children(w):
+        if p.cls(ch) in widget_classes and visible(ch):
+            walk_visible(ch, depth + 1, out)
+
+
+def roots():
+    ctx = p.u64(p.base + 0x68B3B60)
+    return {"root": p.u64(ctx + 0xD0), "tooltip": p.u64(ctx + 0xD8), "hovered": p.u64(ctx + 0xF8)}
+
+
 if __name__ == "__main__":
-    h = pickle.load(open(memscan.ROOT / "re" / "widgets.pkl", "rb"))
-    maxdepth = int(sys.argv[sys.argv.index("--depth") + 1]) if "--depth" in sys.argv else 99
-    roots = {root_of(h["CPdxGuiWindow"][0])}
-    for w in h["CPdxGuiWindow"]:
-        roots.add(root_of(w))
-    for r in roots:
-        out = []
-        walk(r, 0, maxdepth, out)
-        print(f"### root {r:#x}: {len(out)} widgets")
-        print("\n".join(out))
+    r = roots()
+    which = sys.argv[1] if len(sys.argv) > 1 and not sys.argv[1].startswith("-") else "root"
+    out = []
+    if which == "hovered":
+        print(line(r["hovered"]) if r["hovered"] else "none")
+    else:
+        (walk_visible if "--all" not in sys.argv else lambda w, d, o: walk(w, d, 99, o))(r[which], 0, out)
+        print(chr(10).join(out))
+
+
+def rect(w):
+    """Screen rect in client px, composing per-widget scale (+0x110) about each widget's centre."""
+    import struct as _s
+    chain = []
+    a = w
+    while a and p.cls(a) in widget_classes:
+        chain.append(a)
+        a = p.u64(a + 0xE8)
+    ox = oy = 0.0
+    k = 1.0
+    for a in reversed(chain):
+        s = _s.unpack("<f", p.read(a + 0x110, 4))[0]
+        px, py = _s.unpack("<ff", p.read(a + 0x118, 8))
+        sw, sh = _s.unpack("<ff", p.read(a + 0x128, 8))
+        ox += k * (px + sw / 2 * (1 - s))
+        oy += k * (py + sh / 2 * (1 - s))
+        k *= s
+    sw, sh = _s.unpack("<ff", p.read(w + 0x128, 8))
+    return ox, oy, sw * k, sh * k

@@ -6,9 +6,11 @@
 //! function-key combos or other obscure keys. So far:
 //!   Up / Down, Home / End   move through the active window's items
 //!   Enter                   activate the focused item
+//!   Ctrl+Up / Ctrl+Down     review buffer: deeper / back toward the top
+//!   Ctrl+Left / Ctrl+Right  previous / next review buffer
 
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, VK_CONTROL, VK_DOWN, VK_END, VK_HOME, VK_MENU, VK_RETURN, VK_SHIFT, VK_UP,
+    GetKeyState, VK_CONTROL, VK_DOWN, VK_END, VK_HOME, VK_LEFT, VK_MENU, VK_RIGHT, VK_RETURN, VK_SHIFT, VK_UP,
 };
 
 use crate::{game, with_nav};
@@ -26,6 +28,17 @@ pub fn on_key(vk: u32, down: bool, repeat: bool) -> bool {
     let shift = held(VK_SHIFT);
     let alt = held(VK_MENU);
 
+    if ctrl && !alt && !shift && matches!(vk, VK_UP | VK_DOWN | VK_LEFT | VK_RIGHT) {
+        if down {
+            crate::with_buffers(|b| match vk {
+                VK_UP => b.step(1),
+                VK_DOWN => b.step(-1),
+                VK_LEFT => b.switch(-1),
+                _ => b.switch(1),
+            });
+        }
+        return true;
+    }
     if ctrl || alt {
         return false;
     }

@@ -12,6 +12,7 @@ const W_FLAGS: usize = 0xD0;
 const W_PARENT: usize = 0xE8;
 const W_CHILDREN: usize = 0xF0;
 const W_CHILD_COUNT: usize = 0xFC;
+const W_SCALE: usize = 0x110;
 const W_POS: usize = 0x118;
 const W_SIZE: usize = 0x128;
 const W_NAME: usize = 0x1B8;
@@ -146,6 +147,18 @@ impl Widget {
         Widget::from_ptr(mem::ptr(self.0 + BTN_LABEL)?)
     }
 
+    /// True if the button has onclick handlers (script `onclick` with any modifier, or
+    /// C++ callbacks). Containers: +0x4B8 (four modifier groups, counts at +0xC, +0x2C,
+    /// +0x4C, +0x6C) and +0x3F8 (count at +0xC); same layout the handlers check.
+    pub fn has_onclick(self) -> bool {
+        if !self.is(kind::BUTTON) {
+            return false;
+        }
+        [0x4B8 + 0xC, 0x4B8 + 0x2C, 0x4B8 + 0x4C, 0x4B8 + 0x6C, 0x3F8 + 0xC]
+            .iter()
+            .any(|o| mem::read::<u32>(self.0 + o).unwrap_or(0) != 0)
+    }
+
     pub fn button_hovered(self) -> bool {
         self.is(kind::BUTTON) && mem::read::<u8>(self.0 + BTN_HOVERED).unwrap_or(0) != 0
     }
@@ -158,42 +171,59 @@ impl Widget {
         mem::read::<[f32; 2]>(self.0 + W_SIZE).map(|a| (a[0], a[1])).unwrap_or((0.0, 0.0))
     }
 
-    /// Rectangle in GUI coordinates: (x, y, w, h).
+    /// Own scale (`scale = ...` in .gui), applied about the widget's centre.
+    pub fn scale(self) -> f32 {
+        mem::read::<f32>(self.0 + W_SCALE).filter(|v| v.is_finite() && *v > 0.0).unwrap_or(1.0)
+    }
+
+    /// Rectangle in GUI pixels (x, y, w, h), composing every ancestor's position and
+    /// scale. Used for ordering/diagnostics only; the mod never acts by coordinates.
     pub fn rect(self) -> (f32, f32, f32, f32) {
-        let (mut x, mut y) = (0.0, 0.0);
+        let mut chain = Vec::new();
         let mut w = Some(self);
-        let mut depth = 0;
         while let Some(c) = w {
-            let (lx, ly) = c.local_pos();
-            x += lx;
-            y += ly;
-            w = c.parent();
-            depth += 1;
-            if depth > 128 {
+            chain.push(c);
+            if chain.len() > 128 {
                 break;
             }
+            w = c.parent();
+        }
+        let (mut ox, mut oy, mut k) = (0.0f32, 0.0f32, 1.0f32);
+        for c in chain.iter().rev() {
+            let s = c.scale();
+            let (px, py) = c.local_pos();
+            let (sw, sh) = c.size();
+            ox += k * (px + sw / 2.0 * (1.0 - s));
+            oy += k * (py + sh / 2.0 * (1.0 - s));
+            k *= s;
         }
         let (ww, hh) = self.size();
-        (x, y, ww, hh)
+        (ox, oy, ww * k, hh * k)
     }
 
     /// Pre-order walk of visible descendants (not including self). `f` returns false to
-    /// skip a subtree.
+    /// skip a subtree. Defensive: only follows children whose parent pointer points back
+    /// (the tree can be half-built while the game loads) and stops after a node budget.
     pub fn walk_visible(self, f: &mut dyn FnMut(Widget, usize) -> bool) {
-        fn rec(w: Widget, depth: usize, f: &mut dyn FnMut(Widget, usize) -> bool) {
+        fn rec(w: Widget, depth: usize, budget: &mut u32, f: &mut dyn FnMut(Widget, usize) -> bool) {
             if depth > 64 {
                 return;
             }
             for c in w.children() {
-                if c.self_hidden() {
+                if *budget == 0 {
+                    return;
+                }
+                *budget -= 1;
+                if c.self_hidden() || mem::ptr(c.0 + W_PARENT) != Some(w.0) {
                     continue;
                 }
                 if f(c, depth) {
-                    rec(c, depth + 1, f);
+                    rec(c, depth + 1, budget, f);
                 }
             }
         }
-        rec(self, 0, f)
+        let mut budget = 20_000;
+        rec(self, 0, &mut budget, f)
     }
 
     pub fn describe(self) -> String {

@@ -5,10 +5,11 @@
 //! which waits for the SDL game window and subclasses it; from then on everything
 //! runs on the game's window thread via `tick()`.
 
+pub mod buffers;
 pub mod input;
+pub mod loc;
 pub mod log;
 pub mod nav;
-pub mod pointer;
 pub mod speech;
 pub mod text;
 pub mod window;
@@ -77,7 +78,7 @@ pub mod game;
 /// First message on the window thread.
 pub fn on_window_thread_start() {
     if speech::init(mod_dir()) {
-        speech::say("CK3 Access loaded", false);
+        speech::say(loc::t("loaded"), false);
     }
 }
 
@@ -89,10 +90,20 @@ pub fn with_nav<R>(f: impl FnOnce(&mut nav::Nav) -> R) -> R {
     f(g.get_or_insert_with(nav::Nav::new))
 }
 
+static BUFFERS: std::sync::Mutex<Option<buffers::Buffers>> = std::sync::Mutex::new(None);
+
+/// Run `f` with the review buffers (window thread only).
+pub fn with_buffers<R>(f: impl FnOnce(&mut buffers::Buffers) -> R) -> R {
+    let mut g = BUFFERS.lock().unwrap();
+    f(g.get_or_insert_with(buffers::Buffers::new))
+}
+
 /// Runs on the game's window thread about 60 times a second.
 pub fn tick() {
     speech::pump();
-    pointer::pump();
+    if game::build::supported() {
+        game::actions::pump();
+    }
     if game::build::supported() {
         with_nav(|n| n.tick());
     }

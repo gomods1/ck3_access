@@ -2,3 +2,4 @@
 /re
 /reference
 *.log
+__pycache__/

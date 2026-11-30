@@ -3,10 +3,10 @@
 
 use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering};
 
-use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows_sys::Win32::System::Threading::GetCurrentProcessId;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CallWindowProcW, EnumWindows, GetClassNameW, GetWindowThreadProcessId, PostMessageW,
+    CallWindowProcW, EnumWindows, GetCursorPos, WM_MOUSEMOVE, GetClassNameW, GetWindowThreadProcessId, PostMessageW,
     RegisterWindowMessageW, SetTimer, SetWindowLongPtrW, GWLP_WNDPROC, WM_KEYDOWN, WM_KEYUP,
     WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER, WNDPROC,
 };
@@ -17,6 +17,7 @@ const TIMER_ID: usize = 0xC3A0;
 static ORIG: AtomicIsize = AtomicIsize::new(0);
 static HWND_MAIN: AtomicIsize = AtomicIsize::new(0);
 static MSG_START: AtomicU32 = AtomicU32::new(0);
+static LAST_CURSOR: AtomicIsize = AtomicIsize::new(0);
 
 pub fn hwnd() -> HWND {
     HWND_MAIN.load(Ordering::Relaxed) as HWND
@@ -70,6 +71,18 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         SetTimer(h, TIMER_ID, 16, None);
         crate::on_window_thread_start();
         return 0;
+    }
+    if msg == WM_MOUSEMOVE {
+        // Real mouse movement (the mod never posts mouse messages): hand the game's
+        // mouse back to the player.
+        let mut pt = POINT { x: 0, y: 0 };
+        GetCursorPos(&mut pt);
+        let packed = ((pt.x as i64) << 32) | (pt.y as u32 as i64);
+        let last = LAST_CURSOR.swap(packed as isize, Ordering::Relaxed) as i64;
+        let (lx, ly) = ((last >> 32) as i32, last as i32);
+        if last != 0 && ((pt.x - lx).abs() > 3 || (pt.y - ly).abs() > 3) {
+            crate::with_nav(|n| n.on_real_mouse_move());
+        }
     }
     match msg {
         WM_KEYDOWN | WM_SYSKEYDOWN | WM_KEYUP | WM_SYSKEYUP => {
