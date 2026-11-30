@@ -248,12 +248,25 @@ fn count_buttons(w: Widget) -> usize {
 fn is_row(c: Widget) -> bool {
     let Some(p) = c.parent() else { return false };
     let (cls, name, nkids) = (c.class_name(), c.name(), c.children().len());
-    let same = p
+    let sibs: Vec<Widget> = p
         .children()
         .into_iter()
-        .filter(|s| !s.self_hidden() && s.class_name() == cls && s.name() == name && s.children().len() == nkids)
-        .count();
-    if same < 3 {
+        .filter(|s| !s.self_hidden() && s.class_name() == cls && s.name() == name)
+        .collect();
+    let same_shape = sibs.iter().filter(|s| s.children().len() == nkids).count();
+    // Rows built around a portrait (councillors, characters) may differ in layout.
+    let has_portrait_row = |w: Widget| {
+        let mut f = false;
+        w.walk_visible(&mut |x, _| {
+            if x.class_name() == "CGuiPortraitButton" && !x.transparent() {
+                f = true;
+            }
+            !f
+        });
+        f
+    };
+    let _ = has_portrait_row;
+    if same_shape < 3 {
         return false;
     }
     let mut buttons = 0;
@@ -281,6 +294,37 @@ fn is_row(c: Widget) -> bool {
         true
     });
     !repeated_named && texts >= 1 && (portrait || buttons >= 2)
+}
+
+fn count_portraits(w: Widget) -> usize {
+    let mut n = 0;
+    w.walk_visible(&mut |x, _| {
+        if x.class_name() == "CGuiPortraitButton" && !x.transparent() {
+            n += 1;
+        }
+        true
+    });
+    n
+}
+
+/// A character card: the largest container holding exactly one (clickable) portrait and
+/// some text (a councillor, a courtier, a family member, a character in an event).
+fn is_portrait_card(c: Widget) -> bool {
+    if count_portraits(c) != 1 {
+        return false;
+    }
+    let Some(p) = c.parent() else { return false };
+    if count_portraits(p) < 2 {
+        return false; // a bigger container still holds only this character
+    }
+    let mut texts = 0;
+    c.walk_visible(&mut |x, _| {
+        if x.is(kind::TEXT) && x.text().is_some() {
+            texts += 1;
+        }
+        true
+    });
+    texts >= 1
 }
 
 /// The control a row's Enter acts on: its portrait, else its first clickable button.
@@ -713,8 +757,14 @@ fn collect_from(root: Widget, win: Widget, title: &str) -> Vec<Item> {
         }
         // A row of a repeated list (a character in the finder): one item for the whole
         // row; Enter / right click act on its main control.
-        if !c.is(kind::BUTTON) && is_row(c) {
+        if !c.is(kind::BUTTON) && (is_portrait_card(c) || is_row(c)) {
             let texts = texts_of_subtree(c);
+            let section = format!(
+                "list:{}@{:x}",
+                if c.name().is_empty() { "rows".to_string() } else { c.name() },
+                c.parent().map(|p| p.0).unwrap_or(0)
+            );
+            let primary = row_primary(c);
             let dest = if in_header(c, win) { &mut header } else { &mut body };
             dest.push(Item {
                 widget: c,
@@ -724,14 +774,38 @@ fn collect_from(root: Widget, win: Widget, title: &str) -> Vec<Item> {
                 weak_label: false,
                 selected: false,
                 // One section per list (keyed by the list container), named after the rows.
-                section: format!(
-                    "list:{}@{:x}",
-                    if c.name().is_empty() { "rows".to_string() } else { c.name() },
-                    c.parent().map(|p| p.0).unwrap_or(0)
-                ),
+                section: section.clone(),
                 extra: String::new(),
                 checked: None,
                 role: "row",
+            });
+            // The row's other controls follow it (template: an item's own sub-controls
+            // directly after the item).
+            c.walk_visible(&mut |b, _| {
+                if b.is(kind::BUTTON) && !b.transparent() && Some(b) != primary {
+                    if b.class_name() == "ButtonGroup" && !b.has_onclick() {
+                        return true;
+                    }
+                    let (bw, bh) = b.size();
+                    if bw < 1.0 || bh < 1.0 {
+                        return false;
+                    }
+                    let (label, weak_label, extra, _) = button_label(b);
+                    dest.push(Item {
+                        widget: b,
+                        label,
+                        is_button: true,
+                        disabled: b.disabled(),
+                        weak_label,
+                        selected: false,
+                        section: section.clone(),
+                        extra,
+                        checked: b.checked(),
+                        role: "",
+                    });
+                    return false;
+                }
+                true
             });
             return false;
         }
@@ -850,7 +924,7 @@ fn collect_from(root: Widget, win: Widget, title: &str) -> Vec<Item> {
 /// own structure: tab bars (buttons bound to the tab_N / sub_tab_N shortcuts), lists
 /// (several items built from the same named template), the rest of the window.
 fn section_key(it: &Item, name_counts: &std::collections::HashMap<String, usize>) -> String {
-    if it.role == "row" {
+    if it.role == "row" || (it.section.starts_with("list:") && it.section.contains('@')) {
         return it.section.clone();
     }
     if let Some(sc) = it.widget.shortcut() {
@@ -1539,11 +1613,13 @@ fn dump_items(items: &[Item]) {
     for (i, it) in items.iter().enumerate() {
         let _ = writeln!(
             out,
-            "{i:3} [{}] {}{}{} | {} '{}'",
+            "{i:3} [{}] {}{}{}{}{} | {} '{}'",
             it.section,
             it.label,
+            if it.extra.is_empty() { String::new() } else { format!(", {}", it.extra) },
             if it.selected { " (selected)" } else { "" },
             if it.disabled { " (unavailable)" } else { "" },
+            if it.weak_label { " (weak)" } else { "" },
             it.widget.class_name(),
             it.widget.name()
         );
