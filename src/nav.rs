@@ -183,6 +183,8 @@ pub struct Nav {
     /// The dropdown whose list is open, with its options in order.
     open_dropdown: Option<(Widget, Vec<Widget>)>,
     refocus_dropdown: Option<(Widget, Instant)>,
+    /// The last scan hit the time budget (a very large window).
+    truncated: bool,
 }
 
 fn signature(win: Option<Widget>, items: &[Item]) -> u64 {
@@ -208,7 +210,7 @@ fn first_message(items: &[Item]) -> Option<String> {
 impl Nav {
     pub fn new() -> Self {
         let t = Instant::now();
-        Nav { window: None, items: Vec::new(), index: None, last_scan: t, entered: t, message: None, last_sig: 0, stable_scans: 0, tip_wait: None, pointer_armed: false, scope: None, stale_tip: None, tip_gap: true, user_moved: false, pending_value: None, scroll_follow: None, map: crate::mapcursor::MapCursor::new(), before_open: Vec::new(), open_wait: None, open_dropdown: None, refocus_dropdown: None }
+        Nav { window: None, items: Vec::new(), index: None, last_scan: t, entered: t, message: None, last_sig: 0, stable_scans: 0, tip_wait: None, pointer_armed: false, scope: None, stale_tip: None, tip_gap: true, user_moved: false, pending_value: None, scroll_follow: None, map: crate::mapcursor::MapCursor::new(), before_open: Vec::new(), open_wait: None, open_dropdown: None, refocus_dropdown: None, truncated: false }
     }
 }
 
@@ -230,7 +232,7 @@ fn generic_name(n: &str) -> bool {
             .any(|g| n == *g || n.starts_with(&format!("{g}_")) || n.ends_with(&format!("_{g}")))
 }
 
-fn count_buttons(w: Widget) -> usize {
+fn count_buttons_uncached(w: Widget) -> usize {
     let mut n = 0;
     w.walk_visible(&mut |c, _| {
         if c.is(kind::BUTTON) && !c.transparent() {
@@ -247,13 +249,8 @@ fn count_buttons(w: Widget) -> usize {
 /// some text.
 fn is_row(c: Widget) -> bool {
     let Some(p) = c.parent() else { return false };
-    let (cls, name, nkids) = (c.class_name(), c.name(), c.children().len());
-    let sibs: Vec<Widget> = p
-        .children()
-        .into_iter()
-        .filter(|s| !s.self_hidden() && s.class_name() == cls && s.name() == name)
-        .collect();
-    let same_shape = sibs.iter().filter(|s| s.children().len() == nkids).count();
+    let key = (c.class_name(), c.name(), c.children().len());
+    let same_shape = sibling_shapes(p).get(&key).copied().unwrap_or(0);
     // Rows built around a portrait (councillors, characters) may differ in layout.
     let has_portrait_row = |w: Widget| {
         let mut f = false;
@@ -296,7 +293,7 @@ fn is_row(c: Widget) -> bool {
     !repeated_named && texts >= 1 && (portrait || buttons >= 2)
 }
 
-fn count_portraits(w: Widget) -> usize {
+fn count_portraits_uncached(w: Widget) -> usize {
     let mut n = 0;
     w.walk_visible(&mut |x, _| {
         if x.class_name() == "CGuiPortraitButton" && !x.transparent() {
@@ -458,7 +455,7 @@ fn has_button(w: Widget) -> bool {
 }
 
 /// Every visible text inside `w`, in tree order, without repeats.
-fn texts_of_subtree(w: Widget) -> Vec<String> {
+fn texts_of_subtree_uncached(w: Widget) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     w.walk_visible(&mut |c, _| {
         if let Some(t) = c.text() {
@@ -553,6 +550,30 @@ fn is_decoration(c: Widget, win: Widget) -> bool {
 }
 
 fn in_header(c: Widget, win: Widget) -> bool {
+    if let Some(v) = MEMO_COUNT.with(|m| m.borrow().get(&(2, c.0)).copied()) {
+        return v != 0;
+    }
+    let v = in_header_uncached(c, win);
+    MEMO_COUNT.with(|m| m.borrow_mut().insert((2, c.0), v as usize));
+    v
+}
+
+fn in_header_uncached(c: Widget, win: Widget) -> bool {
+    let p = match c.parent() {
+        Some(p) => p,
+        None => return false,
+    };
+    if p == win {
+        return false;
+    }
+    if p.name() == "header" {
+        return true;
+    }
+    in_header(p, win)
+}
+
+#[allow(dead_code)]
+fn in_header_walk(c: Widget, win: Widget) -> bool {
     let mut w = c.parent();
     while let Some(x) = w {
         if x == win {
@@ -676,6 +697,9 @@ fn collect_from(root: Widget, win: Widget, title: &str) -> Vec<Item> {
     // Containers whose texts became part of an icon button's label.
     let mut consumed: Vec<Widget> = Vec::new();
     let mut visit = |c: Widget| -> bool {
+        if over_budget() {
+            return false;
+        }
         if c.is(kind::SCROLLBAR) {
             // A scroll area's own bar is not a control; a free-standing one is a slider.
             let in_scroll_area = c.parent().map(|p| p.is(kind::SCROLLAREA)).unwrap_or(false);
@@ -1012,13 +1036,20 @@ impl Nav {
         if self.scroll_follow.is_some() && self.last_scan.elapsed() < Duration::from_millis(20) {
             self.poll_scroll_follow();
         }
-        if self.last_scan.elapsed() < Duration::from_millis(100) && self.window.is_some() {
+        let interval = if self.items.len() > 300 || self.truncated { 1000 } else { 100 };
+        if self.last_scan.elapsed() < Duration::from_millis(interval) && self.window.is_some() {
             return;
         }
         self.last_scan = Instant::now();
+        scan_begin();
         let win = active_window();
         let items = win.map(collect_items).unwrap_or_default();
-        let sig = signature(win, &items);
+        // A scan cut short by the time budget differs from scan to scan: compare only
+        // the window then.
+        let sig = if scan_truncated() { signature(win, &[]) } else { signature(win, &items) };
+        if scan_truncated() {
+            self.truncated = true;
+        }
         // A window (or a window's new content) is only announced once it has looked the
         // same on two scans in a row: windows fill in over several frames while loading.
         if sig == self.last_sig {
@@ -1034,6 +1065,7 @@ impl Nav {
                 return;
             }
             self.window = win;
+            self.truncated = scan_truncated();
             self.items = items;
             self.scope = win.and_then(modal_scope).and_then(|s| s.first().copied());
             if let Some(w) = win {
@@ -1100,7 +1132,7 @@ impl Nav {
             (!first.is_empty()).then(|| self.items.iter().position(|i| i.label.starts_with(first))).flatten()
         });
         // HUD values change all the time; they are read on demand, not announced.
-        if !new_texts.is_empty() && w != HUD {
+        if !new_texts.is_empty() && w != HUD && !self.truncated {
             let line = new_texts.join(". ");
             info!("Window content changed");
             speech::say(&line, false);
@@ -1657,4 +1689,87 @@ fn map_item() -> Item {
         checked: None,
         role: "map",
     }
+}
+
+// ---- Per-scan memo -------------------------------------------------------------------
+// The label/row helpers walk subtrees and are called for many nested widgets; without a
+// memo a big window (the encyclopedia, ~2500 entries) costs seconds per scan.
+
+thread_local! {
+    static MEMO_COUNT: std::cell::RefCell<std::collections::HashMap<(u8, usize), usize>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
+    static MEMO_TEXTS: std::cell::RefCell<std::collections::HashMap<usize, Vec<String>>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
+    static SCAN_START: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) };
+}
+
+/// Start of a scan: forget cached helper results, start the time budget.
+fn scan_begin() {
+    MEMO_SHAPES.with(|m| m.borrow_mut().clear());
+    TRUNCATED.with(|t| t.set(false));
+    MEMO_COUNT.with(|m| m.borrow_mut().clear());
+    MEMO_TEXTS.with(|m| m.borrow_mut().clear());
+    SCAN_START.with(|s| s.set(Some(Instant::now())));
+}
+
+/// True once the scan has used its time budget (the list is then cut short rather than
+/// stalling the game).
+fn over_budget() -> bool {
+    let over = SCAN_START.with(|s| s.get().map(|t| t.elapsed() > Duration::from_millis(40)).unwrap_or(false));
+    if over {
+        TRUNCATED.with(|t| t.set(true));
+    }
+    over
+}
+
+fn count_buttons(w: Widget) -> usize {
+    if let Some(v) = MEMO_COUNT.with(|m| m.borrow().get(&(0, w.0)).copied()) {
+        return v;
+    }
+    let v = count_buttons_uncached(w);
+    MEMO_COUNT.with(|m| m.borrow_mut().insert((0, w.0), v));
+    v
+}
+
+fn count_portraits(w: Widget) -> usize {
+    if let Some(v) = MEMO_COUNT.with(|m| m.borrow().get(&(1, w.0)).copied()) {
+        return v;
+    }
+    let v = count_portraits_uncached(w);
+    MEMO_COUNT.with(|m| m.borrow_mut().insert((1, w.0), v));
+    v
+}
+
+fn texts_of_subtree(w: Widget) -> Vec<String> {
+    if let Some(v) = MEMO_TEXTS.with(|m| m.borrow().get(&w.0).cloned()) {
+        return v;
+    }
+    let v = texts_of_subtree_uncached(w);
+    MEMO_TEXTS.with(|m| m.borrow_mut().insert(w.0, v.clone()));
+    v
+}
+
+thread_local! {
+    static MEMO_SHAPES: std::cell::RefCell<std::collections::HashMap<usize, std::rc::Rc<std::collections::HashMap<(&'static str, String, usize), usize>>>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
+    static TRUNCATED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// For a list container: how many visible children share each (class, name, child
+/// count) shape. Computed once per container per scan.
+fn sibling_shapes(p: Widget) -> std::rc::Rc<std::collections::HashMap<(&'static str, String, usize), usize>> {
+    if let Some(v) = MEMO_SHAPES.with(|m| m.borrow().get(&p.0).cloned()) {
+        return v;
+    }
+    let mut h = std::collections::HashMap::new();
+    for s in p.children().into_iter().filter(|s| !s.self_hidden()) {
+        *h.entry((s.class_name(), s.name(), s.children().len())).or_insert(0) += 1;
+    }
+    let v = std::rc::Rc::new(h);
+    MEMO_SHAPES.with(|m| m.borrow_mut().insert(p.0, v.clone()));
+    v
+}
+
+fn scan_truncated() -> bool {
+    TRUNCATED.with(|t| t.get())
 }
