@@ -4,6 +4,7 @@ pub mod actions;
 pub mod build;
 pub mod classes;
 pub mod gui;
+pub mod map;
 pub mod mem;
 pub mod mouse;
 pub mod tooltip;

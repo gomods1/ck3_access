@@ -176,6 +176,7 @@ pub struct Nav {
     pending_value: Option<(Widget, Instant)>,
     /// A list was scrolled while moving: (row label left, direction, when).
     scroll_follow: Option<(String, i32, Instant)>,
+    map: crate::mapcursor::MapCursor,
 }
 
 fn signature(win: Option<Widget>, items: &[Item]) -> u64 {
@@ -201,7 +202,7 @@ fn first_message(items: &[Item]) -> Option<String> {
 impl Nav {
     pub fn new() -> Self {
         let t = Instant::now();
-        Nav { window: None, items: Vec::new(), index: None, last_scan: t, entered: t, message: None, last_sig: 0, stable_scans: 0, tip_wait: None, pointer_armed: false, scope: None, stale_tip: None, tip_gap: true, user_moved: false, pending_value: None, scroll_follow: None }
+        Nav { window: None, items: Vec::new(), index: None, last_scan: t, entered: t, message: None, last_sig: 0, stable_scans: 0, tip_wait: None, pointer_armed: false, scope: None, stale_tip: None, tip_gap: true, user_moved: false, pending_value: None, scroll_follow: None, map: crate::mapcursor::MapCursor::new() }
     }
 }
 
@@ -544,7 +545,19 @@ pub fn scope_title(win: Widget) -> String {
 /// item.
 pub fn collect_items(win: Widget) -> Vec<Item> {
     if win == HUD {
-        let mut out = Vec::new();
+        // The map cursor is the first stop of the map view.
+        let mut out = vec![Item {
+            widget: HUD,
+            label: loc::t("map_cursor").into(),
+            is_button: true,
+            disabled: false,
+            weak_label: false,
+            selected: false,
+            section: "hud_map".into(),
+            extra: String::new(),
+            checked: None,
+            role: "map",
+        }];
         for (part, key) in hud_parts() {
             let mut items = collect_from(part, part, "");
             for it in items.iter_mut() {
@@ -553,7 +566,7 @@ pub fn collect_items(win: Widget) -> Vec<Item> {
             out.extend(items);
         }
         let rank = |k: &str| {
-            ["hud_time", "hud_resources", "hud_alerts", "hud_windows", "hud_ongoing", "hud_messages", "hud_character", "hud_tools", "hud_mapmodes"]
+            ["hud_map", "hud_time", "hud_resources", "hud_alerts", "hud_windows", "hud_ongoing", "hud_messages", "hud_character", "hud_tools", "hud_mapmodes"]
                 .iter()
                 .position(|x| *x == k)
                 .unwrap_or(99)
@@ -883,6 +896,7 @@ impl Nav {
     pub fn tick(&mut self) {
         self.poll_tooltip();
         self.poll_value();
+        self.map.tick();
         if self.scroll_follow.is_some() && self.last_scan.elapsed() < Duration::from_millis(20) {
             self.poll_scroll_follow();
         }
@@ -1042,6 +1056,13 @@ impl Nav {
             details.push(loc::t("unavailable").to_string());
         }
         with_buffers(|b| b.set_item(&it.spoken(), details));
+        if it.role == "map" {
+            if speak {
+                speech::say(&it.spoken(), false);
+            }
+            self.map.enter();
+            return;
+        }
         // Focus is hover: point the game's mouse at it (texts too: their concept links
         // have tooltips).
         let target = if it.role == "row" { row_primary(it.widget).unwrap_or(it.widget) } else { it.widget };
@@ -1062,6 +1083,10 @@ impl Nav {
     /// The tooltip of the focused item appears a moment after hovering it.
     fn poll_tooltip(&mut self) {
         let Some((w, since)) = self.tip_wait else { return };
+        if w == HUD {
+            self.tip_wait = None;
+            return;
+        }
         let Some(idx) = self.index.filter(|&i| self.items.get(i).map(|it| it.widget) == Some(w)) else {
             self.tip_wait = None;
             return;
@@ -1219,6 +1244,10 @@ impl Nav {
             return;
         }
         info!("Activate {}", it.widget.describe());
+        if it.role == "map" {
+            self.map.click(false);
+            return;
+        }
         if it.role == "row" {
             match row_primary(it.widget) {
                 Some(b) => {
@@ -1251,6 +1280,10 @@ impl Nav {
         };
         if !it.is_button {
             speech::say(&it.label, false);
+            return;
+        }
+        if it.role == "map" {
+            self.map.click(true);
             return;
         }
         info!("Secondary activate {}", it.widget.describe());
@@ -1311,6 +1344,16 @@ impl Nav {
             speech::say(&format!("{}, {}", loc::t(if delta > 0 { "end" } else { "top" }), it.spoken()), false);
             self.index = Some(pos);
         }
+    }
+
+    /// Arrows on the map cursor move it in map space. True if handled.
+    pub fn map_arrow(&mut self, dx: i32, dy: i32) -> bool {
+        let on_map = self.index.and_then(|i| self.items.get(i)).map(|i| i.role == "map").unwrap_or(false);
+        if on_map {
+            self.user_moved = true;
+            self.map.step(dx, dy);
+        }
+        on_map
     }
 
     /// Left / Right on a slider: press its decrease / increase button and say the value.

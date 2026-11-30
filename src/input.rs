@@ -81,6 +81,10 @@ pub fn on_key(vk: u32, down: bool, repeat: bool) -> bool {
         if down {
             match vk {
                 VK_TAB => nav.section_step(if shift { -1 } else { 1 }),
+                VK_LEFT if nav.map_arrow(-1, 0) => {}
+                VK_RIGHT if nav.map_arrow(1, 0) => {}
+                VK_UP if nav.map_arrow(0, 1) => {}
+                VK_DOWN if nav.map_arrow(0, -1) => {}
                 VK_LEFT => {
                     if !nav.adjust(-1) {
                         nav.move_by(-1)

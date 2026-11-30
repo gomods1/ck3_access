@@ -30,6 +30,11 @@ pub fn t(key: &'static str) -> &'static str {
         "sec_window" => "Window controls",
         "sec_main" => "Main",
         "sec_list" => "List",
+        "map_cursor" => "Map cursor",
+        "map_unavailable" => "The map is not available",
+        "map_edge" => "No province that way",
+        "province" => "Province",
+        "hud_map" => "Map",
         "map" => "Map",
         "hud_time" => "Time",
         "hud_resources" => "Resources",
@@ -51,6 +56,7 @@ pub fn t(key: &'static str) -> &'static str {
 /// Like `t` for keys built at run time.
 pub fn t_owned(key: &str) -> String {
     let k: &'static str = match key {
+        "hud_map" => "hud_map",
         "hud_time" => "hud_time",
         "hud_resources" => "hud_resources",
         "hud_alerts" => "hud_alerts",

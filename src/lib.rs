@@ -9,6 +9,7 @@ pub mod buffers;
 pub mod input;
 pub mod loc;
 pub mod log;
+pub mod mapcursor;
 pub mod nav;
 pub mod notify;
 pub mod speech;
