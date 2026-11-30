@@ -52,12 +52,17 @@ def post(h, vk, up, mods):
     if up:
         lp |= (1 << 30) | (1 << 31)
     win32gui.PostMessage(h, win32con.WM_KEYUP if up else win32con.WM_KEYDOWN, vk, lp)
-    if not up and (0x30 <= vk <= 0x5A or vk == 0x20) and not (mods & (MODBIT[0x11] | MODBIT[0x12])):
+    if CHARS and not up and (0x30 <= vk <= 0x5A or vk == 0x20) and not (mods & (MODBIT[0x11] | MODBIT[0x12])):
         ch = vk + 32 if 0x41 <= vk <= 0x5A else vk  # letters as lower case
         win32gui.PostMessage(h, win32con.WM_CHAR, ch, lp)
 
 
 args = sys.argv[1:]
+# --type: also post WM_CHAR for letters (typing into text fields). Off by default so a
+# shortcut letter (C opens the character finder) does not also type into the field it opens.
+CHARS = "--type" in args
+if CHARS:
+    args.remove("--type")
 delay = 0.25
 if "--delay" in args:
     i = args.index("--delay")

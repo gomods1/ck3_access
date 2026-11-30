@@ -23,6 +23,7 @@ pub fn t(key: &'static str) -> &'static str {
         "edit" => "edit",
         "space" => "space",
         "value" => "value",
+        "options" => "options",
         "editing" => "editing",
         "done_editing" => "done editing",
         "checked" => "checked",

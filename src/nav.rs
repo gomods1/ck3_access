@@ -177,6 +177,12 @@ pub struct Nav {
     /// A list was scrolled while moving: (row label left, direction, when).
     scroll_follow: Option<(String, i32, Instant)>,
     map: crate::mapcursor::MapCursor,
+    /// A dropdown was opened: items before, and when.
+    before_open: Vec<Widget>,
+    open_wait: Option<Instant>,
+    /// The dropdown whose list is open, with its options in order.
+    open_dropdown: Option<(Widget, Vec<Widget>)>,
+    refocus_dropdown: Option<(Widget, Instant)>,
 }
 
 fn signature(win: Option<Widget>, items: &[Item]) -> u64 {
@@ -202,7 +208,7 @@ fn first_message(items: &[Item]) -> Option<String> {
 impl Nav {
     pub fn new() -> Self {
         let t = Instant::now();
-        Nav { window: None, items: Vec::new(), index: None, last_scan: t, entered: t, message: None, last_sig: 0, stable_scans: 0, tip_wait: None, pointer_armed: false, scope: None, stale_tip: None, tip_gap: true, user_moved: false, pending_value: None, scroll_follow: None, map: crate::mapcursor::MapCursor::new() }
+        Nav { window: None, items: Vec::new(), index: None, last_scan: t, entered: t, message: None, last_sig: 0, stable_scans: 0, tip_wait: None, pointer_armed: false, scope: None, stale_tip: None, tip_gap: true, user_moved: false, pending_value: None, scroll_follow: None, map: crate::mapcursor::MapCursor::new(), before_open: Vec::new(), open_wait: None, open_dropdown: None, refocus_dropdown: None }
     }
 }
 
@@ -281,6 +287,7 @@ fn is_row(c: Widget) -> bool {
 fn row_primary(row: Widget) -> Option<Widget> {
     let mut portrait = None;
     let mut first = None;
+    let mut any = None;
     row.walk_visible(&mut |w, _| {
         if w.is(kind::BUTTON) && !w.transparent() {
             if portrait.is_none() && w.class_name() == "CGuiPortraitButton" {
@@ -289,10 +296,15 @@ fn row_primary(row: Widget) -> Option<Widget> {
             if first.is_none() && w.has_onclick() {
                 first = Some(w);
             }
+            if any.is_none() {
+                any = Some(w);
+            }
         }
         true
     });
-    portrait.or(first)
+    // Rows whose buttons react through C++ callbacks (dropdown options) have no
+    // script onclick: a full press + release on the first button still triggers them.
+    portrait.or(first).or(any)
 }
 
 /// The title written in front of a control: the nearest earlier sibling text of the
@@ -360,7 +372,7 @@ fn container_label(b: Widget) -> Option<(String, Vec<String>, Widget)> {
         let texts = texts_of_subtree(a);
         // A row with words in it (a setting's title beside its checkbox): those words
         // are the label (signalled by an empty name).
-        if texts.iter().any(|t| t.chars().any(|c| c.is_alphabetic())) {
+        if b.is(kind::CHECK) && texts.iter().any(|t| t.chars().any(|c| c.is_alphabetic())) {
             return Some((String::new(), texts, a));
         }
         if !generic_name(&n) {
@@ -472,8 +484,9 @@ fn button_label(b: Widget) -> (String, bool, String, Option<Widget>) {
         let label = if own.is_empty() { name } else { own };
         return (label, true, texts.join(", "), Some(cont));
     }
-    // A text placed beside the button in the same container (icon buttons with captions).
-    if let Some(p) = b.parent() {
+    // A text placed beside the button in the same container (icon buttons with captions),
+    // only when that container holds just this one button.
+    if let Some(p) = b.parent().filter(|p| count_buttons(*p) <= 1) {
         for s in p.children() {
             if s != b && s.is(kind::TEXT) && !s.self_hidden() {
                 if let Some(t) = s.text() {
@@ -1019,6 +1032,42 @@ impl Nav {
             speech::say(&line, false);
             with_buffers(|b| b.add_event(&line));
         }
+        // A dropdown option was chosen: back to the dropdown, saying its new value.
+        if let Some((dd, t)) = self.refocus_dropdown {
+            if t.elapsed() < Duration::from_secs(2) {
+                if let Some(i) = self.items.iter().position(|i| i.role == "dropdown" && is_within(i.widget, dd)) {
+                    self.refocus_dropdown = None;
+                    self.focus(i, true);
+                    return;
+                }
+            } else {
+                self.refocus_dropdown = None;
+            }
+        }
+        // A dropdown was just opened: focus its first option (a button that was not
+        // there before).
+        if let Some(t) = self.open_wait {
+            if t.elapsed() < Duration::from_secs(2) {
+                if let Some(i) = self.items.iter().position(|i| i.is_button && !self.before_open.contains(&i.widget)) {
+                    self.open_wait = None;
+                    let opts: Vec<Widget> = self
+                        .items
+                        .iter()
+                        .filter(|i| i.is_button && !self.before_open.contains(&i.widget))
+                        .map(|i| i.widget)
+                        .collect();
+                    if let Some((_, o)) = self.open_dropdown.as_mut() {
+                        *o = opts;
+                    }
+                    let n = self.items.iter().filter(|i| i.is_button && !self.before_open.contains(&i.widget)).count();
+                    speech::say(&format!("{} {}", n, loc::t("options")), false);
+                    self.focus(i, true);
+                    return;
+                }
+            } else {
+                self.open_wait = None;
+            }
+        }
         // A list (event options...) filled in after the window was announced and the
         // player has not moved yet: start on its first entry.
         if !self.user_moved && self.entered.elapsed() < Duration::from_secs(3) {
@@ -1273,6 +1322,15 @@ impl Nav {
             self.map.click(false);
             return;
         }
+        // An option of the dropdown list we opened: select it by position.
+        if let Some((dd, opts)) = self.open_dropdown.clone() {
+            if let Some(idx) = opts.iter().position(|w| *w == it.widget) {
+                self.open_dropdown = None;
+                actions::select_dropdown(dd, idx);
+                self.refocus_dropdown = Some((dd, Instant::now()));
+                return;
+            }
+        }
         if it.role == "row" {
             match row_primary(it.widget) {
                 Some(b) => {
@@ -1281,6 +1339,19 @@ impl Nav {
                 None => speech::say(&it.label, false),
             }
             return;
+        }
+        if it.role == "dropdown" {
+            let mut x = it.widget.parent();
+            while let Some(p) = x {
+                if p.is(kind::DROPDOWN) {
+                    self.before_open = self.items.iter().map(|i| i.widget).collect();
+                    self.open_wait = Some(Instant::now());
+                    self.open_dropdown = Some((p, Vec::new()));
+                    actions::toggle_dropdown(p);
+                    return;
+                }
+                x = p.parent();
+            }
         }
         if it.role == "edit" {
             if actions::focus_editbox(it.widget) {

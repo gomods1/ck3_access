@@ -152,6 +152,39 @@ pub fn scroll_by(bar: Widget, amount: f32) -> bool {
     mem::read::<f32>(bar.0 + SB_VALUE).map(|v| v != value).unwrap_or(false)
 }
 
+const RVA_DROPDOWN_PRESS: usize = 0x412_64C0;
+
+/// Open / close a CPdxGuiDropdown: its own mouse press handler (vtable slot 32,
+/// RVA 0x41264C0; left button toggles the list via 0x41254D0).
+pub fn toggle_dropdown(dd: Widget) -> bool {
+    if !dd.is(kind::DROPDOWN) {
+        return false;
+    }
+    let Some(f) = handler(dd, SLOT_PRESS, RVA_DROPDOWN_PRESS) else { return false };
+    info!("toggle dropdown {}", dd.describe());
+    send(dd, f, MouseButton::Left)
+}
+
+const RVA_DROPDOWN_SELECT: usize = 0x412_58F0;
+type DropdownSelect = unsafe extern "system" fn(this: usize, unused: usize, index: *const [i32; 2]);
+
+/// Choose option `index` of a dropdown: the dropdown's own select routine (RVA
+/// 0x41258F0): stores the selection at +0x428 as (column 0, row index), closes the list
+/// and fires `onselectionchanged`. Verified 2026-11-30 by reading +0x428 of open
+/// dropdowns ("Sort by: Rank" = (0, 1)).
+pub fn select_dropdown(dd: Widget, index: usize) -> bool {
+    if !dd.is(kind::DROPDOWN) || handler(dd, SLOT_PRESS, RVA_DROPDOWN_PRESS).is_none() {
+        return false;
+    }
+    let sel = [0i32, index as i32];
+    info!("select dropdown option {index} {}", dd.describe());
+    unsafe {
+        let f: DropdownSelect = std::mem::transmute(mem::base() + RVA_DROPDOWN_SELECT);
+        f(dd.0, 0, &sel);
+    }
+    true
+}
+
 /// Every tick: deliver a pending release.
 pub fn pump() {
     let Some((w, button)) = PENDING_RELEASE.lock().unwrap().take() else { return };
