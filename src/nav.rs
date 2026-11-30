@@ -20,7 +20,7 @@ const SKIP_LAYERS: &[&str] = &["cursor_layer", "debug", "tools_layer"];
 /// instead of competing with real windows.
 const HUD_LAYERS: &[&str] = &["bottom_bottom", "bottom", "hud_layer"];
 /// Always-present HUD widgets living in window layers.
-const HUD_WIDGETS: &[&str] = &["timeline_widget", "achievement_popup_window"];
+const HUD_WIDGETS: &[&str] = &["timeline_widget", "achievement_popup_window", "layer_hbox"];
 /// Pseudo widget standing for the in-game HUD ("the map view") in `Nav::window`.
 pub const HUD: Widget = Widget(1);
 
@@ -120,6 +120,10 @@ pub struct Item {
     pub selected: bool,
     /// Section key (see `section_key`); items of one section are contiguous.
     pub section: String,
+    /// Checkbox state, for check buttons.
+    pub checked: Option<bool>,
+    /// Control role spoken after the label: "dropdown", "slider" (or empty).
+    pub role: &'static str,
     /// Texts shown next to an icon-only button inside its named container (the "73"
     /// and "+12.4" beside the gold icon); spoken after the label.
     pub extra: String,
@@ -130,6 +134,12 @@ impl Item {
         let mut s = self.label.clone();
         if !self.extra.is_empty() {
             s = format!("{s}, {}", self.extra);
+        }
+        if !self.role.is_empty() {
+            s = format!("{s}, {}", loc::t(self.role));
+        }
+        if let Some(on) = self.checked {
+            s = format!("{s}, {}, {}", loc::t("checkbox"), loc::t(if on { "checked" } else { "not_checked" }));
         }
         if self.selected {
             s = format!("{s}, {}", loc::t("selected"));
@@ -162,6 +172,8 @@ pub struct Nav {
     tip_gap: bool,
     /// The player moved focus since the window was announced.
     user_moved: bool,
+    /// A slider was adjusted: speak its value shortly.
+    pending_value: Option<(Widget, Instant)>,
 }
 
 fn signature(win: Option<Widget>, items: &[Item]) -> u64 {
@@ -173,6 +185,7 @@ fn signature(win: Option<Widget>, items: &[Item]) -> u64 {
         i.label.hash(&mut h);
         i.disabled.hash(&mut h);
         i.selected.hash(&mut h);
+        i.checked.hash(&mut h);
     }
     h.finish()
 }
@@ -186,7 +199,7 @@ fn first_message(items: &[Item]) -> Option<String> {
 impl Nav {
     pub fn new() -> Self {
         let t = Instant::now();
-        Nav { window: None, items: Vec::new(), index: None, last_scan: t, entered: t, message: None, last_sig: 0, stable_scans: 0, tip_wait: None, pointer_armed: false, scope: None, stale_tip: None, tip_gap: true, user_moved: false }
+        Nav { window: None, items: Vec::new(), index: None, last_scan: t, entered: t, message: None, last_sig: 0, stable_scans: 0, tip_wait: None, pointer_armed: false, scope: None, stale_tip: None, tip_gap: true, user_moved: false, pending_value: None }
     }
 }
 
@@ -218,6 +231,33 @@ fn count_buttons(w: Widget) -> usize {
         true
     });
     n
+}
+
+/// The title written in front of a control: the nearest earlier sibling text of the
+/// control or of one of its first few ancestors (settings rows are "title, control").
+fn prev_title(c: Widget) -> Option<String> {
+    let mut w = c;
+    for _ in 0..3 {
+        let p = w.parent()?;
+        let sibs = p.children();
+        let pos = sibs.iter().position(|s| *s == w)?;
+        for s in sibs[..pos].iter().rev() {
+            if s.self_hidden() {
+                continue;
+            }
+            if s.is(kind::BUTTON) || s.is(kind::SCROLLBAR) || s.is(kind::DROPDOWN) {
+                break;
+            }
+            if let Some(t) = s.text() {
+                return Some(t);
+            }
+            if count_buttons(*s) > 0 {
+                break;
+            }
+        }
+        w = p;
+    }
+    None
 }
 
 /// A small named block of texts with no buttons (the gold counter: "73", "+12.4"): read
@@ -255,8 +295,14 @@ fn container_label(b: Widget) -> Option<(String, Vec<String>, Widget)> {
             return None;
         }
         let n = a.name();
+        let texts = texts_of_subtree(a);
+        // A row with words in it (a setting's title beside its checkbox): those words
+        // are the label (signalled by an empty name).
+        if texts.iter().any(|t| t.chars().any(|c| c.is_alphabetic())) {
+            return Some((String::new(), texts, a));
+        }
         if !generic_name(&n) {
-            return Some((humanize(&n), texts_of_subtree(a), a));
+            return Some((humanize(&n), texts, a));
         }
         w = a.parent();
     }
@@ -358,6 +404,9 @@ fn button_label(b: Widget) -> (String, bool, String, Option<Widget>) {
         }
     }
     if let Some((name, texts, cont)) = container_label(b) {
+        if name.is_empty() {
+            return (texts.join(", "), false, String::new(), Some(cont));
+        }
         let label = if own.is_empty() { name } else { own };
         return (label, true, texts.join(", "), Some(cont));
     }
@@ -484,6 +533,28 @@ fn collect_from(root: Widget, win: Widget, title: &str) -> Vec<Item> {
     let mut consumed: Vec<Widget> = Vec::new();
     let mut visit = |c: Widget| -> bool {
         if c.is(kind::SCROLLBAR) {
+            // A scroll area's own bar is not a control; a free-standing one is a slider.
+            let in_scroll_area = c.parent().map(|p| p.is(kind::SCROLLAREA)).unwrap_or(false);
+            if !in_scroll_area {
+                let value = c.parent().map(texts_of_subtree).unwrap_or_default().join(", ");
+                let label = prev_title(c).unwrap_or_else(|| humanize(&c.name()));
+                if let Some(p) = c.parent() {
+                    consumed.push(p);
+                }
+                let dest = if in_header(c, win) { &mut header } else { &mut body };
+                dest.push(Item {
+                    widget: c,
+                    label,
+                    is_button: true,
+                    disabled: c.disabled(),
+                    weak_label: false,
+                    selected: false,
+                    section: String::new(),
+                    extra: value,
+                    checked: None,
+                    role: "slider",
+                });
+            }
             return false;
         }
         let dest = if in_header(c, win) { &mut header } else { &mut body };
@@ -504,9 +575,26 @@ fn collect_from(root: Widget, win: Widget, title: &str) -> Vec<Item> {
             if bw < 1.0 || bh < 1.0 {
                 return false;
             }
-            let (label, weak_label, extra, cont) = button_label(c);
+            let (mut label, mut weak_label, mut extra, cont) = button_label(c);
             if let Some(cont) = cont {
                 consumed.push(cont);
+            }
+            // Dropdown: the inner button shows the current value; the label is the title
+            // in front of the dropdown.
+            let dropdown = c.parent().and_then(|p| if p.is(kind::DROPDOWN) { Some(p) } else { p.parent().filter(|g| g.is(kind::DROPDOWN)) });
+            let mut role = "";
+            if let Some(dd) = dropdown {
+                role = "dropdown";
+                if let Some(title) = prev_title(dd) {
+                    extra = label.clone();
+                    label = title;
+                    weak_label = false;
+                }
+            } else if c.is(kind::CHECK) && weak_label {
+                if let Some(title) = prev_title(c) {
+                    label = title;
+                    weak_label = false;
+                }
             }
             let selected = c.transparent() && has_click;
             dest.push(Item {
@@ -518,6 +606,8 @@ fn collect_from(root: Widget, win: Widget, title: &str) -> Vec<Item> {
                 selected,
                 section: String::new(),
                 extra,
+                checked: c.checked(),
+                role,
             });
             return false; // a button's texts are its label
         }
@@ -537,10 +627,15 @@ fn collect_from(root: Widget, win: Widget, title: &str) -> Vec<Item> {
                     selected: false,
                     section: String::new(),
                     extra: texts.join(", "),
+                    checked: None,
+                    role: "",
                 });
                 return true;
             }
             if let Some(t) = c.text() {
+                if t.chars().count() <= 2 && !t.chars().any(|ch| ch.is_alphanumeric()) {
+                    return true; // decoration ("*")
+                }
                 if t == title {
                     return true;
                 }
@@ -557,6 +652,8 @@ fn collect_from(root: Widget, win: Widget, title: &str) -> Vec<Item> {
                             selected: false,
                             section: String::new(),
                             extra: String::new(),
+                            checked: None,
+                            role: "",
                         });
                     }
                 }
@@ -570,9 +667,11 @@ fn collect_from(root: Widget, win: Widget, title: &str) -> Vec<Item> {
     }
     // Drop captions already used as a sibling button's label, and texts that are part of
     // an icon button's container label.
+    let control_labels: std::collections::HashSet<String> =
+        body.iter().filter(|b| b.is_button).map(|b| b.label.clone()).collect();
     let mut out: Vec<Item> = Vec::new();
     for it in body {
-        if !it.is_button && out.iter().any(|b| b.is_button && b.label == it.label) {
+        if !it.is_button && control_labels.contains(&it.label) {
             continue;
         }
         if !it.is_button && consumed.iter().any(|c| it.widget != *c && related(it.widget, *c)) {
@@ -619,6 +718,22 @@ fn assign_sections(items: &mut Vec<Item>) {
     for it in items.iter_mut() {
         it.section = section_key(it, &counts);
     }
+    // A "list" whose entries are interleaved with other buttons is really a column of a
+    // form (a checkbox in each settings row): keep those in tree order.
+    let keys: Vec<String> = items.iter().filter(|i| i.is_button).map(|i| i.section.clone()).collect();
+    let mut broken = std::collections::HashSet::new();
+    for k in keys.iter().filter(|k| k.starts_with("list:")) {
+        let first = keys.iter().position(|x| x == k).unwrap();
+        let last = keys.iter().rposition(|x| x == k).unwrap();
+        if keys[first..=last].iter().any(|x| x != k) {
+            broken.insert(k.clone());
+        }
+    }
+    for it in items.iter_mut() {
+        if broken.contains(&it.section) {
+            it.section = "main".into();
+        }
+    }
     let mut order: Vec<String> = Vec::new();
     for it in items.iter() {
         if !order.contains(&it.section) {
@@ -652,6 +767,7 @@ pub fn section_name(key: &str) -> String {
 impl Nav {
     pub fn tick(&mut self) {
         self.poll_tooltip();
+        self.poll_value();
         if self.last_scan.elapsed() < Duration::from_millis(100) && self.window.is_some() {
             return;
         }
@@ -697,6 +813,7 @@ impl Nav {
                     a.widget != b.widget
                         || a.disabled != b.disabled
                         || a.selected != b.selected
+                        || a.checked != b.checked
                         || (a.label != b.label && !a.weak_label)
                 });
         if !changed || !settled {
@@ -970,6 +1087,62 @@ impl Nav {
         if !actions::click(it.widget, MouseButton::Left) {
             info!("click not handled");
         }
+        if it.checked.is_some() {
+            self.pending_value = Some((it.widget, Instant::now()));
+        }
+    }
+
+    /// Applications key / Shift+Enter: the right click (interaction menu on characters,
+    /// secondary actions elsewhere).
+    pub fn activate_secondary(&mut self) {
+        let Some(it) = self.index.and_then(|i| self.items.get(i)).cloned() else {
+            speech::say(loc::t("nothing_focused"), false);
+            return;
+        };
+        if !it.is_button {
+            speech::say(&it.label, false);
+            return;
+        }
+        info!("Secondary activate {}", it.widget.describe());
+        actions::click(it.widget, MouseButton::Right);
+    }
+
+    /// Left / Right on a slider: press its decrease / increase button and say the value.
+    pub fn adjust(&mut self, delta: i32) -> bool {
+        let Some(i) = self.index else { return false };
+        let it = self.items[i].clone();
+        if it.role != "slider" {
+            return false;
+        }
+        // Scrollbar children: [decrease, increase, track, thumb] (settings sliders, 1.21).
+        let kids: Vec<Widget> = it.widget.children().into_iter().filter(|k| k.is(kind::BUTTON)).collect();
+        let target = if delta < 0 { kids.first() } else { kids.get(1) };
+        if let Some(b) = target {
+            actions::click(*b, MouseButton::Left);
+            self.pending_value = Some((it.widget, Instant::now()));
+        }
+        true
+    }
+
+    /// After adjusting a slider, speak its new value once the game updated it.
+    fn poll_value(&mut self) {
+        let Some((w, t)) = self.pending_value else { return };
+        if t.elapsed() < Duration::from_millis(120) {
+            return;
+        }
+        self.pending_value = None;
+        if let Some(on) = w.checked() {
+            if let Some(it) = self.index.and_then(|i| self.items.get_mut(i)).filter(|it| it.widget == w) {
+                it.checked = Some(on);
+            }
+            speech::say(loc::t(if on { "checked" } else { "not_checked" }), false);
+            return;
+        }
+        let value = w.parent().map(texts_of_subtree).unwrap_or_default().join(", ");
+        if let Some(it) = self.index.and_then(|i| self.items.get_mut(i)).filter(|it| it.widget == w) {
+            it.extra = value.clone();
+        }
+        speech::say(&value, false);
     }
 
     pub fn repeat(&self) {

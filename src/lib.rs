@@ -10,6 +10,7 @@ pub mod input;
 pub mod loc;
 pub mod log;
 pub mod nav;
+pub mod notify;
 pub mod speech;
 pub mod text;
 pub mod window;
@@ -90,6 +91,13 @@ pub fn with_nav<R>(f: impl FnOnce(&mut nav::Nav) -> R) -> R {
     f(g.get_or_insert_with(nav::Nav::new))
 }
 
+static NOTIFY: std::sync::Mutex<Option<notify::Notify>> = std::sync::Mutex::new(None);
+
+fn with_notify<R>(f: impl FnOnce(&mut notify::Notify) -> R) -> R {
+    let mut g = NOTIFY.lock().unwrap();
+    f(g.get_or_insert_with(notify::Notify::new))
+}
+
 static BUFFERS: std::sync::Mutex<Option<buffers::Buffers>> = std::sync::Mutex::new(None);
 
 /// Run `f` with the review buffers (window thread only).
@@ -108,6 +116,7 @@ pub fn tick() {
         let t0 = std::time::Instant::now();
         game::mem::new_frame();
         with_nav(|n| n.tick());
+        with_notify(|n| n.tick());
         let dt = t0.elapsed();
         if dt > std::time::Duration::from_millis(8) {
             warn!("slow nav tick: {:.1} ms", dt.as_secs_f64() * 1000.0);

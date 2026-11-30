@@ -168,6 +168,12 @@ impl Widget {
             .any(|o| mem::read::<u32>(self.0 + o).unwrap_or(0) != 0)
     }
 
+    /// Check buttons: checked state (+0x918, u8). Verified by diff of the settings
+    /// window's checkboxes 2026-11-30 (two unchecked of twelve); toggle test pending.
+    pub fn checked(self) -> Option<bool> {
+        self.is(kind::CHECK).then(|| mem::read::<u8>(self.0 + 0x918).unwrap_or(0) != 0)
+    }
+
     pub fn button_hovered(self) -> bool {
         self.is(kind::BUTTON) && mem::read::<u8>(self.0 + BTN_HOVERED).unwrap_or(0) != 0
     }
