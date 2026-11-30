@@ -16,6 +16,64 @@ use crate::{info, loc, speech, with_buffers};
 
 /// Layers under `_root_` that never hold something the player navigates.
 const SKIP_LAYERS: &[&str] = &["cursor_layer", "debug", "tools_layer"];
+/// In-game HUD layers (always present while playing); they form the HUD pseudo-window
+/// instead of competing with real windows.
+const HUD_LAYERS: &[&str] = &["bottom_bottom", "bottom", "hud_layer"];
+/// Always-present HUD widgets living in window layers.
+const HUD_WIDGETS: &[&str] = &["timeline_widget", "achievement_popup_window"];
+/// Pseudo widget standing for the in-game HUD ("the map view") in `Nav::window`.
+pub const HUD: Widget = Widget(1);
+
+fn is_hud_widget(w: Widget) -> bool {
+    HUD_WIDGETS.contains(&w.name().as_str())
+}
+
+/// The HUD's parts in reading order, with a section key each.
+fn hud_parts() -> Vec<(Widget, &'static str)> {
+    let Some(root) = gui::root() else { return Vec::new() };
+    let mut parts = Vec::new();
+    for layer in root.children() {
+        let lname = layer.name();
+        if layer.self_hidden() {
+            continue;
+        }
+        for w in layer.children() {
+            if w.self_hidden() {
+                continue;
+            }
+            let key = match w.name().as_str() {
+                "ingame_topbar" => "hud_resources",
+                "action_items" => "hud_alerts",
+                "message_feed_widget" => "hud_messages",
+                "hud_bottom" => "hud_character",
+                "hud_sidebars" => "hud_menus",
+                "bottom_bar" => "hud_bottom_bar",
+                "timeline_widget" => "hud_time",
+                "meta_info" => "hud_info",
+                _ if HUD_LAYERS.contains(&lname.as_str()) => "hud_other",
+                _ => continue,
+            };
+            parts.push((w, key));
+        }
+    }
+    let rank = |k: &str| match k {
+        "hud_time" => 0,
+        "hud_resources" => 1,
+        "hud_alerts" => 2,
+        "hud_messages" => 3,
+        "hud_character" => 4,
+        "hud_menus" => 5,
+        "hud_bottom_bar" => 6,
+        _ => 7,
+    };
+    parts.sort_by_key(|(_, k)| rank(k));
+    parts
+}
+
+/// True while playing (the HUD exists), i.e. not in the front end.
+pub fn in_game() -> bool {
+    hud_parts().iter().any(|(_, k)| *k == "hud_resources")
+}
 
 #[derive(Clone)]
 pub struct Item {
@@ -25,15 +83,22 @@ pub struct Item {
     pub disabled: bool,
     /// Label is a guess from the widget name; the tooltip title replaces it.
     pub weak_label: bool,
+    /// The current choice of its group (CK3 makes the selected tab/item mouse-transparent).
+    pub selected: bool,
+    /// Section key (see `section_key`); items of one section are contiguous.
+    pub section: String,
 }
 
 impl Item {
     fn spoken(&self) -> String {
-        if self.is_button && self.disabled {
-            format!("{}, {}", self.label, loc::t("unavailable"))
-        } else {
-            self.label.clone()
+        let mut s = self.label.clone();
+        if self.selected {
+            s = format!("{s}, {}", loc::t("selected"));
         }
+        if self.is_button && self.disabled {
+            s = format!("{s}, {}", loc::t("unavailable"));
+        }
+        s
     }
 }
 
@@ -50,6 +115,8 @@ pub struct Nav {
     tip_wait: Option<(Widget, Instant)>,
     /// The game's mouse is pointed at our focus (not the player's real cursor).
     pointer_armed: bool,
+    /// First widget of the open modal inside the window, if any.
+    scope: Option<Widget>,
 }
 
 fn signature(win: Option<Widget>, items: &[Item]) -> u64 {
@@ -60,6 +127,7 @@ fn signature(win: Option<Widget>, items: &[Item]) -> u64 {
         i.widget.0.hash(&mut h);
         i.label.hash(&mut h);
         i.disabled.hash(&mut h);
+        i.selected.hash(&mut h);
     }
     h.finish()
 }
@@ -73,7 +141,7 @@ fn first_message(items: &[Item]) -> Option<String> {
 impl Nav {
     pub fn new() -> Self {
         let t = Instant::now();
-        Nav { window: None, items: Vec::new(), index: None, last_scan: t, entered: t, message: None, last_sig: 0, stable_scans: 0, tip_wait: None, pointer_armed: false }
+        Nav { window: None, items: Vec::new(), index: None, last_scan: t, entered: t, message: None, last_sig: 0, stable_scans: 0, tip_wait: None, pointer_armed: false, scope: None }
     }
 }
 
@@ -89,16 +157,17 @@ pub fn active_window() -> Option<Widget> {
     let root = gui::root()?;
     let mut best = None;
     for layer in root.children() {
-        if layer.self_hidden() || SKIP_LAYERS.contains(&layer.name().as_str()) {
+        let lname = layer.name();
+        if layer.self_hidden() || SKIP_LAYERS.contains(&lname.as_str()) || HUD_LAYERS.contains(&lname.as_str()) {
             continue;
         }
         for w in layer.children() {
-            if !w.self_hidden() && has_button(w) {
+            if !w.self_hidden() && !is_hud_widget(w) && has_button(w) {
                 best = Some(w);
             }
         }
     }
-    best
+    best.or_else(|| in_game().then_some(HUD))
 }
 
 fn has_button(w: Widget) -> bool {
@@ -112,6 +181,20 @@ fn has_button(w: Widget) -> bool {
     found
 }
 
+/// Every visible text inside `w`, in tree order, without repeats.
+fn texts_of_subtree(w: Widget) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    w.walk_visible(&mut |c, _| {
+        if let Some(t) = c.text() {
+            if !out.contains(&t) {
+                out.push(t);
+            }
+        }
+        true
+    });
+    out
+}
+
 fn text_of_subtree(w: Widget) -> Option<String> {
     let mut t = None;
     w.walk_visible(&mut |c, _| {
@@ -123,18 +206,25 @@ fn text_of_subtree(w: Widget) -> Option<String> {
     t
 }
 
-pub fn window_title(win: Widget) -> String {
+fn find_title(w: Widget) -> Option<String> {
     let mut title = None;
-    win.walk_visible(&mut |c, _| {
+    w.walk_visible(&mut |c, _| {
         if title.is_none() && c.is(kind::TEXT) {
             let n = c.name();
-            if n.contains("header") || n.contains("title") {
+            if n.contains("header") || n == "title" || n.ends_with("_title") {
                 title = c.text();
             }
         }
         title.is_none()
     });
     title
+}
+
+pub fn window_title(win: Widget) -> String {
+    if win == HUD {
+        return loc::t("map").into();
+    }
+    find_title(win)
         .or_else(|| loc::window_name(&win.name()).map(str::to_string))
         .unwrap_or_else(|| humanize(&win.name()))
 }
@@ -144,8 +234,9 @@ fn button_label(b: Widget) -> (String, bool) {
     if let Some(t) = b.label_widget().filter(|l| !l.self_hidden()).and_then(|l| l.text()) {
         return (t, false);
     }
-    if let Some(t) = text_of_subtree(b) {
-        return (t, false);
+    let texts = texts_of_subtree(b);
+    if !texts.is_empty() {
+        return (texts.join(", "), false);
     }
     // A text placed beside the button in the same container (icon buttons with captions).
     if let Some(p) = b.parent() {
@@ -168,14 +259,7 @@ fn is_decoration(c: Widget, win: Widget) -> bool {
         return true;
     }
     // Unnamed button covering the whole window: the "click outside to close" catcher.
-    if c.name().is_empty() && text_of_subtree(c).is_none() {
-        let (_, _, cw, ch) = c.rect();
-        let (_, _, ww, wh) = win.rect();
-        if cw >= ww * 0.95 && ch >= wh * 0.95 {
-            return true;
-        }
-    }
-    false
+    is_catcher(c, win)
 }
 
 fn in_header(c: Widget, win: Widget) -> bool {
@@ -192,13 +276,82 @@ fn in_header(c: Widget, win: Widget) -> bool {
     false
 }
 
-/// Buttons and free-standing texts of a window, in the game's own tree order. The
-/// window's header controls (close, pin, back...) go last; the title is not an item.
+/// A modal inside a window is drawn after an invisible full-window "click outside"
+/// button. Returns the widgets that make up the frontmost modal (the catcher's later
+/// siblings), or None when the window has no modal.
+fn modal_scope(win: Widget) -> Option<Vec<Widget>> {
+    if win == HUD {
+        return None;
+    }
+    let mut catcher = None;
+    win.walk_visible(&mut |c, _| {
+        if c.is(kind::BUTTON) && is_catcher(c, win) {
+            catcher = Some(c);
+            return false;
+        }
+        true
+    });
+    let c = catcher?;
+    let parent = c.parent()?;
+    let sibs = parent.children();
+    let pos = sibs.iter().position(|s| *s == c)?;
+    let after: Vec<Widget> = sibs[pos + 1..].iter().copied().filter(|s| !s.self_hidden()).collect();
+    (!after.is_empty()).then_some(after)
+}
+
+fn is_catcher(c: Widget, win: Widget) -> bool {
+    if !c.name().is_empty() || text_of_subtree(c).is_some() {
+        return false;
+    }
+    let (_, _, cw, ch) = c.rect();
+    let (_, _, ww, wh) = win.rect();
+    cw >= ww * 0.95 && ch >= wh * 0.95
+}
+
+/// Title of the frontmost thing: the modal's own header when a modal is open.
+pub fn scope_title(win: Widget) -> String {
+    if let Some(scope) = modal_scope(win) {
+        for s in scope {
+            if let Some(t) = find_title(s) {
+                return t;
+            }
+        }
+    }
+    window_title(win)
+}
+
+/// Buttons and free-standing texts of a window (or of its open modal), in the game's
+/// own tree order. Header controls (close, pin, back...) go last; the title is not an
+/// item.
 pub fn collect_items(win: Widget) -> Vec<Item> {
-    let title = window_title(win);
+    if win == HUD {
+        let mut out = Vec::new();
+        for (part, key) in hud_parts() {
+            let mut items = collect_from(part, part, "");
+            for it in items.iter_mut() {
+                it.section = key.to_string();
+            }
+            out.extend(items);
+        }
+        return out;
+    }
+    match modal_scope(win) {
+        Some(scope) => {
+            let title = scope_title(win);
+            let mut out = Vec::new();
+            for s in scope {
+                out.extend(collect_from(s, win, &title));
+            }
+            out
+        }
+        None => collect_from(win, win, &window_title(win)),
+    }
+}
+
+fn collect_from(root: Widget, win: Widget, title: &str) -> Vec<Item> {
     let mut body = Vec::new();
     let mut header = Vec::new();
-    win.walk_visible(&mut |c, _| {
+    let mut visit = |c: Widget| -> bool {
         if c.is(kind::SCROLLBAR) {
             return false;
         }
@@ -209,11 +362,23 @@ pub fn collect_items(win: Widget) -> Vec<Item> {
             if c.class_name() == "ButtonGroup" && !c.has_onclick() {
                 return true;
             }
-            if is_decoration(c, win) {
+            // Mouse-transparent without click handlers: decoration (portraits, coat of
+            // arms layers). With handlers: the selected item of its group.
+            let has_click = c.has_onclick();
+            if (c.transparent() && !has_click) || is_decoration(c, win) {
                 return false;
             }
             let (label, weak_label) = button_label(c);
-            dest.push(Item { widget: c, label, is_button: true, disabled: c.disabled(), weak_label });
+            let selected = c.transparent() && has_click;
+            dest.push(Item {
+                widget: c,
+                label,
+                is_button: true,
+                disabled: c.disabled(),
+                weak_label,
+                selected,
+                section: String::new(),
+            });
             return false; // a button's texts are its label
         }
         if c.is(kind::TEXT) && !c.is(kind::EDITBOX) {
@@ -225,14 +390,25 @@ pub fn collect_items(win: Widget) -> Vec<Item> {
                 for para in t.split(". ").collect::<Vec<_>>().chunks(3) {
                     let s = para.join(". ");
                     if !s.trim().is_empty() {
-                        dest.push(Item { widget: c, label: s, is_button: false, disabled: false, weak_label: false });
+                        dest.push(Item {
+                            widget: c,
+                            label: s,
+                            is_button: false,
+                            disabled: false,
+                            weak_label: false,
+                            selected: false,
+                            section: String::new(),
+                        });
                     }
                 }
             }
         }
         true
-    });
-    body.extend(header);
+    };
+    // The scope root itself may be a button or text (a modal's own parts).
+    if root == win || visit(root) {
+        root.walk_visible(&mut |c, _| visit(c));
+    }
     // Drop captions already used as a sibling button's label.
     let mut out: Vec<Item> = Vec::new();
     for it in body {
@@ -241,7 +417,73 @@ pub fn collect_items(win: Widget) -> Vec<Item> {
         }
         out.push(it);
     }
+    let mut header = header;
+    for it in header.iter_mut() {
+        it.section = "header".into();
+    }
+    assign_sections(&mut out);
+    out.extend(header);
     out
+}
+
+/// Section of an item (template 10.4 "Collecting and ordering items"), from the GUI's
+/// own structure: tab bars (buttons bound to the tab_N / sub_tab_N shortcuts), lists
+/// (several items built from the same named template), the rest of the window.
+fn section_key(it: &Item, name_counts: &std::collections::HashMap<String, usize>) -> String {
+    if let Some(sc) = it.widget.shortcut() {
+        if sc.starts_with("sub_tab_") {
+            return "subtabs".into();
+        }
+        if sc.starts_with("tab_") {
+            return "tabs".into();
+        }
+    }
+    let name = it.widget.name();
+    if it.is_button && !name.is_empty() && name_counts.get(&name).copied().unwrap_or(0) >= 2 {
+        return format!("list:{name}");
+    }
+    "main".into()
+}
+
+/// Gives every item a section and reorders so that each section is contiguous: tab bars
+/// first (a tab bar comes before the page it controls), then the rest in tree order of
+/// their first item.
+fn assign_sections(items: &mut Vec<Item>) {
+    let mut counts = std::collections::HashMap::new();
+    for it in items.iter().filter(|i| i.is_button) {
+        *counts.entry(it.widget.name()).or_insert(0usize) += 1;
+    }
+    for it in items.iter_mut() {
+        it.section = section_key(it, &counts);
+    }
+    let mut order: Vec<String> = Vec::new();
+    for it in items.iter() {
+        if !order.contains(&it.section) {
+            order.push(it.section.clone());
+        }
+    }
+    order.sort_by_key(|s| match s.as_str() {
+        "tabs" => 0,
+        "subtabs" => 1,
+        _ => 2,
+    });
+    let mut out = Vec::with_capacity(items.len());
+    for s in &order {
+        out.extend(items.iter().filter(|i| &i.section == s).cloned());
+    }
+    *items = out;
+}
+
+/// Spoken name of a section.
+pub fn section_name(key: &str) -> String {
+    match key {
+        "tabs" => loc::t("sec_tabs").into(),
+        "subtabs" => loc::t("sec_subtabs").into(),
+        "header" => loc::t("sec_window").into(),
+        "main" => loc::t("sec_main").into(),
+        k if k.starts_with("hud_") => loc::t_owned(k),
+        k => humanize(k.trim_start_matches("list:")),
+    }
 }
 
 impl Nav {
@@ -270,8 +512,9 @@ impl Nav {
             }
             self.window = win;
             self.items = items;
+            self.scope = win.and_then(modal_scope).and_then(|s| s.first().copied());
             if let Some(w) = win {
-                info!("Active window: {}", w.describe());
+                info!("Active window: {}", if w == HUD { "HUD".to_string() } else { w.describe() });
                 // Development aid, no key needed: the visible tree of every newly
                 // opened window is written next to the log.
                 gui::dump_visible(&crate::mod_dir().join("gui_dump.txt"));
@@ -286,11 +529,17 @@ impl Nav {
             || items
                 .iter()
                 .zip(&self.items)
-                .any(|(a, b)| a.widget != b.widget || a.disabled != b.disabled || (a.label != b.label && !a.weak_label));
+                .any(|(a, b)| {
+                    a.widget != b.widget
+                        || a.disabled != b.disabled
+                        || a.selected != b.selected
+                        || (a.label != b.label && !a.weak_label)
+                });
         if !changed || !settled {
             return;
         }
         let cur = self.index.and_then(|i| self.items.get(i)).map(|i| i.widget);
+        let cur_label = self.index.and_then(|i| self.items.get(i)).map(|i| i.label.clone()).unwrap_or_default();
         let mut items = items;
         for it in items.iter_mut().filter(|i| i.weak_label) {
             if let Some(old) = self.items.iter().find(|o| o.widget == it.widget && !o.weak_label) {
@@ -298,12 +547,43 @@ impl Nav {
                 it.weak_label = false;
             }
         }
+        let old_texts: std::collections::HashSet<String> =
+            self.items.iter().filter(|i| !i.is_button).map(|i| i.label.clone()).collect();
         self.items = items;
-        if first_message(&self.items) != self.message {
-            info!("Window content changed: {}", w.describe());
+        // A modal opened or closed inside the window: treat it as a new window.
+        let scope = modal_scope(w).and_then(|s| s.first().copied());
+        if scope != self.scope {
+            self.scope = scope;
+            info!("Modal changed");
             self.announce_window(w);
-        } else {
-            self.index = cur.and_then(|c| self.items.iter().position(|i| i.widget == c));
+            return;
+        }
+        // Otherwise keep focus where it is and say what newly appeared (the selected
+        // character's details, a dialog's next page...).
+        let new_texts: Vec<String> = self
+            .items
+            .iter()
+            .filter(|i| !i.is_button && !old_texts.contains(&i.label) && !cur_label.contains(&i.label))
+            .map(|i| i.label.clone())
+            .take(2)
+            .collect();
+        self.index = cur.and_then(|c| self.items.iter().position(|i| i.widget == c)).or_else(|| {
+            // Replaced by another widget showing the same thing (a list entry swapped for
+            // its "selected" version): follow the text.
+            let first = cur_label.split(", ").next().unwrap_or("");
+            (!first.is_empty()).then(|| self.items.iter().position(|i| i.label.starts_with(first))).flatten()
+        });
+        if !new_texts.is_empty() {
+            let line = new_texts.join(". ");
+            info!("Window content changed");
+            speech::say(&line, false);
+            with_buffers(|b| b.add_event(&line));
+        }
+        if self.index.is_none() {
+            // The focused item went away: land on the first available button.
+            if let Some(i) = self.items.iter().position(|i| i.is_button && !i.disabled) {
+                self.focus(i, true);
+            }
         }
     }
 
@@ -312,13 +592,19 @@ impl Nav {
         self.index = None;
         self.entered = Instant::now();
         self.message = first_message(&self.items);
-        let mut line = window_title(w);
+        let mut line = scope_title(w);
         if let Some(m) = &self.message {
             line = format!("{line}. {m}");
         }
         speech::say(&line, false);
         with_buffers(|b| b.add_event(&line));
-        match self.items.iter().position(|i| i.is_button && !i.disabled) {
+        let first = self
+            .items
+            .iter()
+            .position(|i| i.is_button && i.selected)
+            .filter(|&i| self.items[i].section == self.items[0].section)
+            .or_else(|| self.items.iter().position(|i| i.is_button && !i.disabled));
+        match first {
             Some(i) => self.focus(i, true),
             None => with_buffers(|b| b.clear_item()),
         }
@@ -373,7 +659,7 @@ impl Nav {
                 }
                 info!("tooltip for {}: {:?}", self.items[idx].label, t.lines.first());
             }
-            _ if elapsed > Duration::from_millis(1500) => {
+            _ if elapsed > Duration::from_millis(600) => {
                 self.tip_wait = None;
                 let it = &self.items[idx];
                 if it.weak_label {
@@ -412,6 +698,35 @@ impl Nav {
             return;
         }
         self.focus(next as usize, true);
+    }
+
+    /// Tab / Shift+Tab: first item of the next / previous section (wraps).
+    pub fn section_step(&mut self, delta: i32) {
+        if self.items.is_empty() {
+            speech::say(loc::t("nothing_here"), false);
+            return;
+        }
+        let mut starts: Vec<usize> = Vec::new();
+        for (i, it) in self.items.iter().enumerate() {
+            if i == 0 || self.items[i - 1].section != it.section {
+                starts.push(i);
+            }
+        }
+        let cur_sec = self.index.map(|i| self.items[i].section.clone());
+        let cur_pos = cur_sec
+            .as_ref()
+            .and_then(|s| starts.iter().position(|&st| &self.items[st].section == s))
+            .map(|p| p as i32)
+            .unwrap_or(-1);
+        let n = starts.len() as i32;
+        let next = if cur_pos < 0 { if delta > 0 { 0 } else { n - 1 } } else { (cur_pos + delta).rem_euclid(n) };
+        let first = starts[next as usize];
+        let key = self.items[first].section.clone();
+        let count = self.items.iter().filter(|i| i.section == key).count();
+        // Prefer the section's selected item (a tab bar lands on the open tab).
+        let target = (first..first + count).find(|&i| self.items[i].selected).unwrap_or(first);
+        speech::say(&format!("{}, {} {}", section_name(&key), count, loc::t("items")), false);
+        self.focus(target, true);
     }
 
     pub fn home_end(&mut self, end: bool) {

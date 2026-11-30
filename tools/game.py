@@ -1,6 +1,7 @@
 r"""Launch / stop / inspect CK3 for testing.
 
 python tools/game.py start [extra ck3 args]   launch, write PID to re/ck3.pid, wait for main menu
+                                              (with -continuelastsave: wait until the mod sees the HUD)
 python tools/game.py stop                     kill the PID we launched
 python tools/game.py log [n]                  tail the mod log
 """
@@ -34,7 +35,11 @@ def start(args):
             print("game exited with", p.returncode)
             return
         try:
-            if dbg.stat().st_mtime > t0 and "frontendmainview" in dbg.read_text(errors="replace"):
+            if "-continuelastsave" in args:
+                if MODLOG.stat().st_mtime > t0 and "Active window: HUD" in MODLOG.read_text(encoding="utf-8", errors="replace"):
+                    print(f"in game after {time.time() - t0:.0f}s")
+                    return
+            elif dbg.stat().st_mtime > t0 and "frontendmainview" in dbg.read_text(errors="replace"):
                 print(f"main menu after {time.time() - t0:.0f}s")
                 return
         except OSError:

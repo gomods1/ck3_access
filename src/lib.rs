@@ -105,7 +105,12 @@ pub fn tick() {
         game::actions::pump();
     }
     if game::build::supported() {
+        let t0 = std::time::Instant::now();
         with_nav(|n| n.tick());
+        let dt = t0.elapsed();
+        if dt > std::time::Duration::from_millis(8) {
+            warn!("slow nav tick: {:.1} ms", dt.as_secs_f64() * 1000.0);
+        }
     }
 }
 

@@ -15,8 +15,39 @@ pub fn t(key: &'static str) -> &'static str {
         "unavailable" => "unavailable",
         "is_unavailable" => "is unavailable",
         "of" => "of",
+        "selected" => "selected",
+        "sec_tabs" => "Tabs",
+        "sec_subtabs" => "Sub tabs",
+        "sec_window" => "Window controls",
+        "sec_main" => "Main",
+        "map" => "Map",
+        "hud_time" => "Time",
+        "hud_resources" => "Resources",
+        "hud_alerts" => "Alerts",
+        "hud_messages" => "Messages",
+        "hud_character" => "Your character",
+        "hud_menus" => "Menus",
+        "hud_bottom_bar" => "Bottom bar",
+        "hud_info" => "Info",
+        "hud_other" => "Other",
         _ => key,
     }
+}
+
+/// Like `t` for keys built at run time.
+pub fn t_owned(key: &str) -> String {
+    let k: &'static str = match key {
+        "hud_time" => "hud_time",
+        "hud_resources" => "hud_resources",
+        "hud_alerts" => "hud_alerts",
+        "hud_messages" => "hud_messages",
+        "hud_character" => "hud_character",
+        "hud_menus" => "hud_menus",
+        "hud_bottom_bar" => "hud_bottom_bar",
+        "hud_info" => "hud_info",
+        _ => "hud_other",
+    };
+    t(k).to_string()
 }
 
 /// Names for top-level widgets that have no title text of their own, keyed by the
@@ -24,6 +55,8 @@ pub fn t(key: &'static str) -> &'static str {
 pub fn window_name(widget_name: &str) -> Option<&'static str> {
     Some(match widget_name {
         "mainmenu_panel_bottom" => "Main menu",
+        "frontend_bookmarks" => "New game",
+        "ingame_pausemenu" => "Game menu",
         _ => return None,
     })
 }

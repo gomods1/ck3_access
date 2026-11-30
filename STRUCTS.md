@@ -40,9 +40,12 @@ Static root: `*(u64*)(base + 0x68B3B60)` → context (same pointer also at RVAs 
 | +0x128 | f32 w, f32 h | size | same |
 | +0x1B8 | string | widget `name` from .gui | e.g. `new_game_button`, `legal_docs_viewer` |
 
-Flags at +0xD0 (hypotheses from one diff, must be verified by toggling):
-- 0x10 set on hidden windows, clear on the shown `legal_docs_viewer` and `mainmenu_panel_bottom`.
-- 0x08 set on hidden windows too.
+Flags at +0xD0:
+- 0x08 hidden (`visible = no`), on the widget or any ancestor. Verified against the
+  main menu's shown/hidden Continue/Load/Host/Join variants.
+- 0x10 also not shown (alone on windows still loading; with 0x08 on closed ones).
+- 0x04 (with 0x02) disabled button (`enabled = no`): Continue/Load without saves.
+- 0x20 mouse-transparent (hypothesis): decorative portraits, CoA layers, inner frames.
 
 ## CPdxGuiTextWidget (vtable RVA 0x50CC1C0) / CPdxGuiTextbox (0x50DB680)
 

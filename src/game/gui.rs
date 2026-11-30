@@ -25,6 +25,10 @@ const BTN_LABEL: usize = 0x8E8;
 /// together with 0x08 on closed ones). Either one hides the subtree.
 pub const FLAG_HIDDEN: u32 = 0x18;
 pub const FLAG_DISABLED: u32 = 0x04;
+/// Mouse-transparent (`alwaystransparent`): clicks pass through, so not a control.
+/// Seen on decorative portraits, coat-of-arms layers and buttons' inner frames; never
+/// on real buttons (hypothesis from dumps, 2026-11-30).
+pub const FLAG_TRANSPARENT: u32 = 0x20;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct Widget(pub usize);
@@ -56,7 +60,8 @@ fn class_of(ptr: usize) -> Option<&'static (u32, &'static str, u16)> {
 }
 
 impl Widget {
-    /// Only accepts pointers whose vtable is a known widget class.
+    /// Only accepts pointers whose vtable is a known widget class (never the HUD
+    /// pseudo widget, whose address is 1).
     pub fn from_ptr(p: usize) -> Option<Widget> {
         class_of(p).map(|_| Widget(p))
     }
@@ -83,6 +88,10 @@ impl Widget {
 
     pub fn self_hidden(self) -> bool {
         self.flags() & FLAG_HIDDEN != 0
+    }
+
+    pub fn transparent(self) -> bool {
+        self.flags() & FLAG_TRANSPARENT != 0
     }
 
     pub fn disabled(self) -> bool {
