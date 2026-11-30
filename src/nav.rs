@@ -156,6 +156,12 @@ pub struct Nav {
     pointer_armed: bool,
     /// First widget of the open modal inside the window, if any.
     scope: Option<Widget>,
+    /// Tooltip lines showing when focus moved (belong to the previous hover).
+    stale_tip: Option<Vec<String>>,
+    /// The tooltip disappeared at least once since focusing.
+    tip_gap: bool,
+    /// The player moved focus since the window was announced.
+    user_moved: bool,
 }
 
 fn signature(win: Option<Widget>, items: &[Item]) -> u64 {
@@ -180,7 +186,7 @@ fn first_message(items: &[Item]) -> Option<String> {
 impl Nav {
     pub fn new() -> Self {
         let t = Instant::now();
-        Nav { window: None, items: Vec::new(), index: None, last_scan: t, entered: t, message: None, last_sig: 0, stable_scans: 0, tip_wait: None, pointer_armed: false, scope: None }
+        Nav { window: None, items: Vec::new(), index: None, last_scan: t, entered: t, message: None, last_sig: 0, stable_scans: 0, tip_wait: None, pointer_armed: false, scope: None, stale_tip: None, tip_gap: true, user_moved: false }
     }
 }
 
@@ -493,6 +499,11 @@ fn collect_from(root: Widget, win: Widget, title: &str) -> Vec<Item> {
             if (c.transparent() && !has_click) || is_decoration(c, win) {
                 return false;
             }
+            // Zero-size buttons only carry a keyboard shortcut (the game handles the key).
+            let (_, _, bw, bh) = c.rect();
+            if bw < 1.0 || bh < 1.0 {
+                return false;
+            }
             let (label, weak_label, extra, cont) = button_label(c);
             if let Some(cont) = cont {
                 consumed.push(cont);
@@ -727,11 +738,23 @@ impl Nav {
             let first = cur_label.split(", ").next().unwrap_or("");
             (!first.is_empty()).then(|| self.items.iter().position(|i| i.label.starts_with(first))).flatten()
         });
-        if !new_texts.is_empty() {
+        // HUD values change all the time; they are read on demand, not announced.
+        if !new_texts.is_empty() && w != HUD {
             let line = new_texts.join(". ");
             info!("Window content changed");
             speech::say(&line, false);
             with_buffers(|b| b.add_event(&line));
+        }
+        // A list (event options...) filled in after the window was announced and the
+        // player has not moved yet: start on its first entry.
+        if !self.user_moved && self.entered.elapsed() < Duration::from_secs(3) {
+            let in_list = self.index.map(|i| self.items[i].section.starts_with("list:")).unwrap_or(false);
+            if !in_list {
+                if let Some(i) = self.items.iter().position(|i| i.is_button && !i.disabled && i.section.starts_with("list:")) {
+                    self.focus(i, true);
+                    return;
+                }
+            }
         }
         if self.index.is_none() {
             // The focused item went away: land on the first available button.
@@ -744,6 +767,7 @@ impl Nav {
     /// Title, then the window's message, then the first focus (template rule 20).
     fn announce_window(&mut self, w: Widget) {
         self.index = None;
+        self.user_moved = false;
         self.entered = Instant::now();
         self.message = first_message(&self.items);
         let mut line = scope_title(w);
@@ -752,11 +776,21 @@ impl Nav {
         }
         speech::say(&line, false);
         with_buffers(|b| b.add_event(&line));
+        // In the HUD, start on the date / pause control.
+        if w == HUD {
+            if let Some(i) = self.items.iter().position(|i| i.widget.name().contains("play_pause")) {
+                self.focus(i, true);
+                return;
+            }
+        }
+        // First focus: the open tab when the window starts with a tab bar, else the first
+        // entry of a list (event options, characters to pick), else the first button.
         let first = self
             .items
             .iter()
             .position(|i| i.is_button && i.selected)
-            .filter(|&i| self.items[i].section == self.items[0].section)
+            .filter(|&i| self.items[i].section == self.items[0].section && self.items[i].section.contains("tabs"))
+            .or_else(|| self.items.iter().position(|i| i.is_button && !i.disabled && i.section.starts_with("list:")))
             .or_else(|| self.items.iter().position(|i| i.is_button && !i.disabled));
         match first {
             Some(i) => self.focus(i, true),
@@ -779,6 +813,9 @@ impl Nav {
         mouse::point_at(x + w / 2.0, y + h / 2.0);
         self.pointer_armed = true;
         self.tip_wait = Some((it.widget, Instant::now()));
+        // Whatever tooltip is showing now belongs to the previous hover.
+        self.stale_tip = tooltip::current().map(|t| t.lines);
+        self.tip_gap = self.stale_tip.is_none();
         if speak && !it.weak_label {
             speech::say(&it.spoken(), false);
         }
@@ -794,10 +831,26 @@ impl Nav {
             return;
         };
         let elapsed = since.elapsed();
-        let tip = if elapsed > Duration::from_millis(150) { tooltip::current() } else { None };
-        let hovered_ok = gui::hovered().map(|h| related(h, w)).unwrap_or(false);
+        let mut tip = if elapsed > Duration::from_millis(150) { tooltip::current() } else { None };
+        // Only a tooltip that appeared after focusing counts: either the old one went
+        // away in between, or the content differs from it.
+        match &tip {
+            None => self.tip_gap = true,
+            Some(t) if !self.tip_gap && Some(&t.lines) == self.stale_tip.as_ref() => tip = None,
+            _ => {}
+        }
+        // The game's hovered widget must be the focused item or inside it (not the window
+        // around it, which would accept a leftover tooltip).
+        let hovered_ok = gui::hovered().map(|h| is_within(h, w)).unwrap_or(false);
+        // Best evidence: the tooltip's recorded owner is the focused item, inside it, or
+        // around it (an icon's tooltip set on its container). Without an owner, fall back
+        // to the hovered widget.
+        let owner_ok = |t: &tooltip::Tooltip| match t.owner {
+            Some(o) => is_within(o, w) || (is_within(w, o) && Some(o) != self.window),
+            None => hovered_ok,
+        };
         match tip {
-            Some(t) if hovered_ok => {
+            Some(t) if owner_ok(&t) => {
                 self.tip_wait = None;
                 let it = &mut self.items[idx];
                 if it.weak_label {
@@ -839,6 +892,7 @@ impl Nav {
     }
 
     pub fn move_by(&mut self, delta: i32) {
+        self.user_moved = true;
         if self.items.is_empty() {
             speech::say(loc::t("nothing_here"), false);
             return;
@@ -858,6 +912,7 @@ impl Nav {
 
     /// Tab / Shift+Tab: first item of the next / previous section (wraps).
     pub fn section_step(&mut self, delta: i32) {
+        self.user_moved = true;
         if self.items.is_empty() {
             speech::say(loc::t("nothing_here"), false);
             return;
@@ -886,6 +941,7 @@ impl Nav {
     }
 
     pub fn home_end(&mut self, end: bool) {
+        self.user_moved = true;
         if self.items.is_empty() {
             speech::say(loc::t("nothing_here"), false);
             return;
@@ -961,4 +1017,21 @@ fn dump_items(items: &[Item]) {
         );
     }
     let _ = std::fs::write(crate::mod_dir().join("items_dump.txt"), out);
+}
+
+/// True if `a` is `b` or inside it.
+fn is_within(a: Widget, b: Widget) -> bool {
+    let mut x = Some(a);
+    let mut n = 0;
+    while let Some(w) = x {
+        if w == b {
+            return true;
+        }
+        x = w.parent();
+        n += 1;
+        if n > 64 {
+            break;
+        }
+    }
+    false
 }
