@@ -174,6 +174,8 @@ pub struct Nav {
     user_moved: bool,
     /// A slider was adjusted: speak its value shortly.
     pending_value: Option<(Widget, Instant)>,
+    /// A list was scrolled while moving: (row label left, direction, when).
+    scroll_follow: Option<(String, i32, Instant)>,
 }
 
 fn signature(win: Option<Widget>, items: &[Item]) -> u64 {
@@ -199,7 +201,7 @@ fn first_message(items: &[Item]) -> Option<String> {
 impl Nav {
     pub fn new() -> Self {
         let t = Instant::now();
-        Nav { window: None, items: Vec::new(), index: None, last_scan: t, entered: t, message: None, last_sig: 0, stable_scans: 0, tip_wait: None, pointer_armed: false, scope: None, stale_tip: None, tip_gap: true, user_moved: false, pending_value: None }
+        Nav { window: None, items: Vec::new(), index: None, last_scan: t, entered: t, message: None, last_sig: 0, stable_scans: 0, tip_wait: None, pointer_armed: false, scope: None, stale_tip: None, tip_gap: true, user_moved: false, pending_value: None, scroll_follow: None }
     }
 }
 
@@ -231,6 +233,52 @@ fn count_buttons(w: Widget) -> usize {
         true
     });
     n
+}
+
+/// A row of a repeated list: one of at least three visible siblings built from the
+/// same template (same class and name), holding a portrait or several controls, and
+/// some text.
+fn is_row(c: Widget) -> bool {
+    let Some(p) = c.parent() else { return false };
+    let (cls, name) = (c.class_name(), c.name());
+    let same = p.children().into_iter().filter(|s| !s.self_hidden() && s.class_name() == cls && s.name() == name).count();
+    if same < 3 {
+        return false;
+    }
+    let mut buttons = 0;
+    let mut portrait = false;
+    let mut texts = 0;
+    c.walk_visible(&mut |w, _| {
+        if w.is(kind::BUTTON) && !w.transparent() {
+            buttons += 1;
+            if w.class_name() == "CGuiPortraitButton" {
+                portrait = true;
+            }
+        }
+        if w.is(kind::TEXT) && w.text().is_some() {
+            texts += 1;
+        }
+        true
+    });
+    texts >= 1 && (portrait || buttons >= 2)
+}
+
+/// The control a row's Enter acts on: its portrait, else its first clickable button.
+fn row_primary(row: Widget) -> Option<Widget> {
+    let mut portrait = None;
+    let mut first = None;
+    row.walk_visible(&mut |w, _| {
+        if w.is(kind::BUTTON) && !w.transparent() {
+            if portrait.is_none() && w.class_name() == "CGuiPortraitButton" {
+                portrait = Some(w);
+            }
+            if first.is_none() && w.has_onclick() {
+                first = Some(w);
+            }
+        }
+        true
+    });
+    portrait.or(first)
 }
 
 /// The title written in front of a control: the nearest earlier sibling text of the
@@ -513,17 +561,36 @@ pub fn collect_items(win: Widget) -> Vec<Item> {
         out.sort_by_key(|i| rank(&i.section)); // stable: keeps tree order inside sections
         return out;
     }
-    match modal_scope(win) {
+    let mut out = match modal_scope(win) {
         Some(scope) => {
             let title = scope_title(win);
             let mut out = Vec::new();
             for s in scope {
                 out.extend(collect_from(s, win, &title));
             }
-            out
+            return out; // a modal blocks everything else
         }
         None => collect_from(win, win, &window_title(win)),
+    };
+    // Other windows open beside it in the same layer (the character finder and its
+    // filters panel): one section each, frontmost first.
+    if let Some(layer) = win.parent() {
+        let mut others: Vec<Widget> = layer
+            .children()
+            .into_iter()
+            .filter(|w| *w != win && !w.self_hidden() && !is_hud_widget(*w) && has_button(*w))
+            .collect();
+        others.reverse();
+        for o in others {
+            let t = window_title(o);
+            let mut items = collect_from(o, o, &t);
+            for it in items.iter_mut() {
+                it.section = format!("win:{t}");
+            }
+            out.extend(items);
+        }
     }
+    out
 }
 
 fn collect_from(root: Widget, win: Widget, title: &str) -> Vec<Item> {
@@ -610,6 +677,30 @@ fn collect_from(root: Widget, win: Widget, title: &str) -> Vec<Item> {
                 role,
             });
             return false; // a button's texts are its label
+        }
+        // A row of a repeated list (a character in the finder): one item for the whole
+        // row; Enter / right click act on its main control.
+        if !c.is(kind::BUTTON) && is_row(c) {
+            let texts = texts_of_subtree(c);
+            let dest = if in_header(c, win) { &mut header } else { &mut body };
+            dest.push(Item {
+                widget: c,
+                label: texts.join(", "),
+                is_button: true,
+                disabled: false,
+                weak_label: false,
+                selected: false,
+                // One section per list (keyed by the list container), named after the rows.
+                section: format!(
+                    "list:{}@{:x}",
+                    if c.name().is_empty() { "rows".to_string() } else { c.name() },
+                    c.parent().map(|p| p.0).unwrap_or(0)
+                ),
+                extra: String::new(),
+                checked: None,
+                role: "row",
+            });
+            return false;
         }
         if c.is(kind::EDITBOX) {
             let label = prev_title(c).unwrap_or_else(|| humanize(&c.name()));
@@ -708,6 +799,9 @@ fn collect_from(root: Widget, win: Widget, title: &str) -> Vec<Item> {
 /// own structure: tab bars (buttons bound to the tab_N / sub_tab_N shortcuts), lists
 /// (several items built from the same named template), the rest of the window.
 fn section_key(it: &Item, name_counts: &std::collections::HashMap<String, usize>) -> String {
+    if it.role == "row" {
+        return it.section.clone();
+    }
     if let Some(sc) = it.widget.shortcut() {
         if sc.starts_with("sub_tab_") {
             return "subtabs".into();
@@ -776,7 +870,12 @@ pub fn section_name(key: &str) -> String {
         "header" => loc::t("sec_window").into(),
         "main" => loc::t("sec_main").into(),
         k if k.starts_with("hud_") => loc::t_owned(k),
-        k => humanize(k.trim_start_matches("list:")),
+        k if k.starts_with("win:") => k[4..].to_string(),
+        k => {
+            let n = k.trim_start_matches("list:");
+            let n = n.split('@').next().unwrap_or(n);
+            if n == "rows" { loc::t("sec_list").into() } else { humanize(n) }
+        }
     }
 }
 
@@ -784,6 +883,9 @@ impl Nav {
     pub fn tick(&mut self) {
         self.poll_tooltip();
         self.poll_value();
+        if self.scroll_follow.is_some() && self.last_scan.elapsed() < Duration::from_millis(20) {
+            self.poll_scroll_follow();
+        }
         if self.last_scan.elapsed() < Duration::from_millis(100) && self.window.is_some() {
             return;
         }
@@ -942,7 +1044,8 @@ impl Nav {
         with_buffers(|b| b.set_item(&it.spoken(), details));
         // Focus is hover: point the game's mouse at it (texts too: their concept links
         // have tooltips).
-        let (x, y, w, h) = it.widget.rect();
+        let target = if it.role == "row" { row_primary(it.widget).unwrap_or(it.widget) } else { it.widget };
+        let (x, y, w, h) = target.rect();
         mouse::point_at(x + w / 2.0, y + h / 2.0);
         self.pointer_armed = true;
         self.tip_wait = Some((it.widget, Instant::now()));
@@ -1033,6 +1136,17 @@ impl Nav {
         let n = self.items.len() as i32;
         let cur = self.index.map(|i| i as i32).unwrap_or(if delta > 0 { -1 } else { n });
         let next = cur + delta;
+        // Leaving the last (first) visible row of a scrolled list: scroll it and continue
+        // on the row that comes into view (the game only builds visible rows).
+        if let Some(i) = self.index {
+            let it = self.items[i].clone();
+            let leaving_rows = it.role == "row"
+                && (next < 0 || next >= n || self.items[next as usize].section != it.section);
+            if leaving_rows && self.scroll_list(it.widget, delta) {
+                self.scroll_follow = Some((it.label, delta, Instant::now()));
+                return;
+            }
+        }
         if next < 0 || next >= n {
             let edge = if next < 0 { loc::t("top") } else { loc::t("end") };
             let i = cur.clamp(0, n - 1) as usize;
@@ -1079,7 +1193,12 @@ impl Nav {
             speech::say(loc::t("nothing_here"), false);
             return;
         }
-        let i = if end { self.items.len() - 1 } else { 0 };
+        // Within the current section (template: first / last item of the section).
+        let sec = self.index.map(|i| self.items[i].section.clone());
+        let in_sec: Vec<usize> = (0..self.items.len())
+            .filter(|&i| sec.as_ref().map(|s| &self.items[i].section == s).unwrap_or(true))
+            .collect();
+        let i = if end { *in_sec.last().unwrap() } else { in_sec[0] };
         self.focus(i, true);
     }
 
@@ -1100,6 +1219,15 @@ impl Nav {
             return;
         }
         info!("Activate {}", it.widget.describe());
+        if it.role == "row" {
+            match row_primary(it.widget) {
+                Some(b) => {
+                    actions::click(b, MouseButton::Left);
+                }
+                None => speech::say(&it.label, false),
+            }
+            return;
+        }
         if it.role == "edit" {
             if actions::focus_editbox(it.widget) {
                 speech::say(loc::t("editing"), false);
@@ -1126,7 +1254,63 @@ impl Nav {
             return;
         }
         info!("Secondary activate {}", it.widget.describe());
-        actions::click(it.widget, MouseButton::Right);
+        let target = if it.role == "row" { row_primary(it.widget) } else { Some(it.widget) };
+        if let Some(t) = target {
+            actions::click(t, MouseButton::Right);
+        }
+    }
+
+    /// Scroll the scroll area holding `w` by a few steps. False if there is none or it
+    /// cannot scroll further in that direction.
+    fn scroll_list(&mut self, w: Widget, delta: i32) -> bool {
+        let mut x = w.parent();
+        let mut area = None;
+        for _ in 0..8 {
+            let Some(a) = x else { break };
+            if a.is(kind::SCROLLAREA) {
+                area = Some(a);
+                break;
+            }
+            x = a.parent();
+        }
+        let Some(area) = area else {
+            info!("scroll: no scroll area above {}", w.describe());
+            return false;
+        };
+        let Some(bar) = area.children().into_iter().find(|c| c.is(kind::SCROLLBAR) && !c.self_hidden()) else {
+            return false;
+        };
+        // One row's height, through the game's own scroll routine.
+        let (_, _, _, h) = w.rect();
+        let moved = actions::scroll_by(bar, if delta > 0 { h.max(10.0) } else { -h.max(10.0) });
+        info!("scroll: {} by {h} -> moved {moved}", area.describe());
+        moved
+    }
+
+    /// After scrolling a list, land on the row after (before) the one we left.
+    fn poll_scroll_follow(&mut self) {
+        let Some((label, delta, t)) = self.scroll_follow.clone() else { return };
+        if t.elapsed() < Duration::from_millis(150) {
+            return;
+        }
+        if t.elapsed() > Duration::from_millis(1500) {
+            self.scroll_follow = None;
+            speech::say(loc::t("end"), false);
+            return;
+        }
+        let Some(pos) = self.items.iter().position(|i| i.label == label) else { return };
+        let next = pos as i32 + delta;
+        let sec = self.items[pos].section.clone();
+        if next >= 0 && (next as usize) < self.items.len() && self.items[next as usize].section == sec {
+            self.scroll_follow = None;
+            self.focus(next as usize, true);
+        } else if t.elapsed() > Duration::from_millis(600) {
+            // Nothing new scrolled in: the end of the list.
+            self.scroll_follow = None;
+            let it = &self.items[pos];
+            speech::say(&format!("{}, {}", loc::t(if delta > 0 { "end" } else { "top" }), it.spoken()), false);
+            self.index = Some(pos);
+        }
     }
 
     /// Left / Right on a slider: press its decrease / increase button and say the value.

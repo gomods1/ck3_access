@@ -29,6 +29,7 @@ pub fn t(key: &'static str) -> &'static str {
         "sec_subtabs" => "Sub tabs",
         "sec_window" => "Window controls",
         "sec_main" => "Main",
+        "sec_list" => "List",
         "map" => "Map",
         "hud_time" => "Time",
         "hud_resources" => "Resources",

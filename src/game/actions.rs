@@ -118,6 +118,40 @@ pub fn unfocus_editbox() {
     }
 }
 
+const RVA_SCROLLBAR_ACTION: usize = 0x412_3090;
+const SB_VALUE: usize = 0x418;
+const SB_MAX: usize = 0x420;
+const SB_STEP: usize = 0x424;
+
+type ScrollAction = unsafe extern "system" fn(this: usize, action: u32);
+
+/// Scroll a CPdxGuiScrollBar by `amount` GUI px (positive = down/right) through the
+/// game's own scroll routine (RVA 0x4123090, action 1 = +step, 2 = -step), with the
+/// step temporarily set to `amount`, so the scroll area and its callbacks update as
+/// for a real scroll. Returns false at the end of the range.
+pub fn scroll_by(bar: Widget, amount: f32) -> bool {
+    if !bar.is(kind::SCROLLBAR) || amount == 0.0 {
+        return false;
+    }
+    let (Some(value), Some(max), Some(step)) = (
+        mem::read::<f32>(bar.0 + SB_VALUE),
+        mem::read::<f32>(bar.0 + SB_MAX),
+        mem::read::<f32>(bar.0 + SB_STEP),
+    ) else {
+        return false;
+    };
+    if (amount > 0.0 && value >= max) || (amount < 0.0 && value <= 0.0) {
+        return false;
+    }
+    unsafe {
+        std::ptr::write_unaligned((bar.0 + SB_STEP) as *mut f32, amount.abs());
+        let f: ScrollAction = std::mem::transmute(mem::base() + RVA_SCROLLBAR_ACTION);
+        f(bar.0, if amount > 0.0 { 1 } else { 2 });
+        std::ptr::write_unaligned((bar.0 + SB_STEP) as *mut f32, step);
+    }
+    mem::read::<f32>(bar.0 + SB_VALUE).map(|v| v != value).unwrap_or(false)
+}
+
 /// Every tick: deliver a pending release.
 pub fn pump() {
     let Some((w, button)) = PENDING_RELEASE.lock().unwrap().take() else { return };
