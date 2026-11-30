@@ -22,6 +22,7 @@ pub fn t(key: &'static str) -> &'static str {
         "dropdown" => "dropdown",
         "edit" => "edit",
         "space" => "space",
+        "value" => "value",
         "editing" => "editing",
         "done_editing" => "done editing",
         "checked" => "checked",
@@ -82,6 +83,7 @@ pub fn window_name(widget_name: &str) -> Option<&'static str> {
         "mainmenu_panel_bottom" => "Main menu",
         "frontend_bookmarks" => "New game",
         "ingame_pausemenu" => "Game menu",
+        "character_interaction_menu_window" => "Interactions",
         _ => return None,
     })
 }

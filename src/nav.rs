@@ -208,7 +208,7 @@ impl Nav {
 
 fn humanize(name: &str) -> String {
     let mut s = format!(" {} ", name.replace('_', " "));
-    for noise in [" tutorial uses this ", " tutorial highlight ", " tutorial ", " button ", " tab ", " shortcut ", " container ", " widget "] {
+    for noise in [" tutorial uses this ", " tutorial highlight ", " tutorial ", " button ", " tab ", " shortcut ", " container ", " widget ", " window "] {
         while s.contains(noise) {
             s = s.replace(noise, " ");
         }
@@ -770,6 +770,24 @@ fn collect_from(root: Widget, win: Widget, title: &str) -> Vec<Item> {
                     return true; // decoration ("*")
                 }
                 if t == title {
+                    return true;
+                }
+                // A bare number ("817"): name it after its widget ("prestige") until the
+                // tooltip title replaces that (skill values share one widget name).
+                if t.chars().count() <= 14 && !t.chars().any(|ch| ch.is_alphabetic()) {
+                    let n = humanize(&c.name());
+                    dest.push(Item {
+                        widget: c,
+                        label: if n.is_empty() { loc::t("value").into() } else { n },
+                        is_button: false,
+                        disabled: false,
+                        weak_label: true,
+                        selected: false,
+                        section: String::new(),
+                        extra: t,
+                        checked: None,
+                        role: "",
+                    });
                     return true;
                 }
                 // Long texts become rows of a few sentences each.
