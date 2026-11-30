@@ -1,17 +1,20 @@
-"""Send keys to the CK3 window with SendInput (scancodes).
+"""Send keys to the CK3 window by POSTING key messages to it (no SendInput).
 
-python tools/keys.py ctrl+shift+f12 down down enter ...   (each arg is one chord)
+python keys.py down down enter f3 ctrl+up ...   (each arg is one chord)
 Optional: --delay 0.3 (seconds between chords)
+
+Nothing goes through the system input queue: no focus change, no keys reach other
+windows or the screen reader, and the user can keep working while tests run.
+Posted keys do not change the real modifier state, so for chords the modifiers are
+marked in lParam bits 25 (ctrl), 26 (shift), 27 (alt), which Windows reserves and real
+keyboard input never sets; the mod's input layer honours them (input.rs).
 """
-import ctypes
 import sys
 import time
-from ctypes import wintypes
 
+import win32api
 import win32con
 import win32gui
-
-user32 = ctypes.WinDLL("user32", use_last_error=True)
 
 VK = {
     "ctrl": 0x11, "shift": 0x10, "alt": 0x12, "enter": 0x0D, "esc": 0x1B, "escape": 0x1B,
@@ -22,18 +25,7 @@ VK = {
 for i in range(1, 13):
     VK[f"f{i}"] = 0x6F + i
 EXTENDED = {0x26, 0x28, 0x25, 0x27, 0x24, 0x23, 0x21, 0x22, 0x2E, 0x2D, 0x5D}
-
-
-class KEYBDINPUT(ctypes.Structure):
-    _fields_ = [("wVk", wintypes.WORD), ("wScan", wintypes.WORD), ("dwFlags", wintypes.DWORD),
-                ("time", wintypes.DWORD), ("dwExtraInfo", ctypes.c_size_t)]
-
-
-class INPUT(ctypes.Structure):
-    class _U(ctypes.Union):
-        _fields_ = [("ki", KEYBDINPUT), ("pad", ctypes.c_byte * 32)]
-    _anonymous_ = ("u",)
-    _fields_ = [("type", wintypes.DWORD), ("u", _U)]
+MODBIT = {0x11: 1 << 25, 0x10: 1 << 26, 0x12: 1 << 27}
 
 
 def vk_of(k):
@@ -45,36 +37,24 @@ def vk_of(k):
     raise SystemExit(f"unknown key {k}")
 
 
-def send(vk, up):
-    scan = user32.MapVirtualKeyW(vk, 0)
-    flags = 0x0008  # KEYEVENTF_SCANCODE
-    if vk in EXTENDED:
-        flags |= 0x0001
-    if up:
-        flags |= 0x0002
-    inp = INPUT(type=1)
-    inp.ki = KEYBDINPUT(vk, scan, flags, 0, 0)
-    user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
-
-
-def focus_game():
+def game():
     hits = []
-    win32gui.EnumWindows(lambda h, _: hits.append(h) if win32gui.GetClassName(h) == "SDL_app" and win32gui.GetWindowText(h) == "Crusader Kings III" else None, None)
-    if hits:
-        h = hits[0]
-        if win32gui.IsIconic(h):
-            win32gui.ShowWindow(h, win32con.SW_RESTORE)
-        if win32gui.GetForegroundWindow() == h:
-            return
-        try:
-            # Alt tap lets SetForegroundWindow succeed from a background process. Only
-            # when needed: a lone Alt on the focused window enters Windows' menu mode,
-            # which swallows the next keys.
-            send(0x12, False); send(0x12, True)
-            win32gui.SetForegroundWindow(h)
-        except Exception as e:
-            print("focus failed:", e)
-        time.sleep(0.3)
+    win32gui.EnumWindows(lambda h, _: hits.append(h) if win32gui.GetClassName(h) == "SDL_app"
+                         and win32gui.GetWindowText(h) == "Crusader Kings III" else None, None)
+    return hits[0] if hits else None
+
+
+def post(h, vk, up, mods):
+    scan = win32api.MapVirtualKey(vk, 0)
+    lp = 1 | (scan << 16) | mods
+    if vk in EXTENDED:
+        lp |= 1 << 24
+    if up:
+        lp |= (1 << 30) | (1 << 31)
+    win32gui.PostMessage(h, win32con.WM_KEYUP if up else win32con.WM_KEYDOWN, vk, lp)
+    if not up and (0x30 <= vk <= 0x5A or vk == 0x20) and not (mods & (MODBIT[0x11] | MODBIT[0x12])):
+        ch = vk + 32 if 0x41 <= vk <= 0x5A else vk  # letters as lower case
+        win32gui.PostMessage(h, win32con.WM_CHAR, ch, lp)
 
 
 args = sys.argv[1:]
@@ -83,20 +63,17 @@ if "--delay" in args:
     i = args.index("--delay")
     delay = float(args[i + 1])
     del args[i:i + 2]
-focus_game()
-_hits = []
-win32gui.EnumWindows(lambda h, _: _hits.append(h) if win32gui.GetClassName(h) == "SDL_app"
-                     and win32gui.GetWindowText(h) == "Crusader Kings III" else None, None)
-if not _hits or win32gui.GetForegroundWindow() != _hits[0]:
-    # Never type into whatever else is in front (the user may be working there).
-    print("game window is not in front; no keys sent")
+h = game()
+if not h:
+    print("game window not found")
     sys.exit(2)
 for chord in args:
     keys = [vk_of(k) for k in chord.split("+")]
-    for k in keys:
-        send(k, False)
-        time.sleep(0.02)
-    for k in reversed(keys):
-        send(k, True)
-        time.sleep(0.02)
+    mods = 0
+    for k in keys[:-1]:
+        mods |= MODBIT.get(k, 0)
+    main = keys[-1]
+    post(h, main, False, mods)
+    time.sleep(0.03)
+    post(h, main, True, mods)
     time.sleep(delay)

@@ -14,6 +14,7 @@ pub struct Notify {
     seen: HashSet<(usize, String)>,
     last: Instant,
     primed: bool,
+    recent: Vec<(String, Instant)>,
 }
 
 fn texts(w: Widget) -> Vec<String> {
@@ -44,7 +45,7 @@ fn find(root: Widget, name: &str, depth: usize) -> Option<Widget> {
 
 impl Notify {
     pub fn new() -> Self {
-        Notify { seen: HashSet::new(), last: Instant::now(), primed: false }
+        Notify { seen: HashSet::new(), last: Instant::now(), primed: false, recent: Vec::new() }
     }
 
     /// Current notification widgets with their text.
@@ -99,7 +100,13 @@ impl Notify {
             self.primed = true;
             return;
         }
+        // The same news often shows as a toast and a feed entry at once: say it once.
+        self.recent.retain(|(_, t)| t.elapsed() < Duration::from_secs(10));
         for t in fresh {
+            if self.recent.iter().any(|(x, _)| *x == t) {
+                continue;
+            }
+            self.recent.push((t.clone(), Instant::now()));
             speech::say(&t, false);
             with_buffers(|b| b.add_event(&t));
         }

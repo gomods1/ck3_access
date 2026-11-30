@@ -123,7 +123,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         WM_KEYDOWN | WM_SYSKEYDOWN | WM_KEYUP | WM_SYSKEYUP => {
             let down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
             let repeat = down && (lp >> 30) & 1 == 1;
-            if crate::input::on_key(wp as u32, down, repeat) {
+            if crate::input::on_key(wp as u32, down, repeat, lp) {
                 return 0; // claimed by the mod: the game never sees it
             }
         }

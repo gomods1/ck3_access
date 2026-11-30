@@ -25,14 +25,16 @@ fn held(vk: u16) -> bool {
     unsafe { GetKeyState(vk as i32) < 0 }
 }
 
-pub fn on_key(vk: u32, down: bool, repeat: bool) -> bool {
+pub fn on_key(vk: u32, down: bool, repeat: bool, lp: isize) -> bool {
     if !game::build::supported() {
         return false;
     }
     let vk = vk as u16;
-    let ctrl = held(VK_CONTROL);
-    let shift = held(VK_SHIFT);
-    let alt = held(VK_MENU);
+    // Test tools post keys with modifiers marked in lParam bits 25-27 (reserved by
+    // Windows, never set by real keyboard input); see tools/keys.py.
+    let ctrl = held(VK_CONTROL) || lp & (1 << 25) != 0;
+    let shift = held(VK_SHIFT) || lp & (1 << 26) != 0;
+    let alt = held(VK_MENU) || lp & (1 << 27) != 0;
 
     if down && matches!(vk, VK_UP | VK_DOWN | VK_TAB | VK_RETURN) {
         crate::info!(
