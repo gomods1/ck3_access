@@ -25,9 +25,7 @@ env:
 
 jobs:
   release:
-    # VS 2022's linker: the VS 2026 one (windows-2025-vs2026, MSVC 14.52) rejects the
-    # \.\GLOBALROOT export forwarders of build.rs (2026-12-07).
-    runs-on: windows-2025
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
 

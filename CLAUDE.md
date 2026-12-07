@@ -30,8 +30,9 @@ GUI directly and speaks through Prism. Playbook: `../../starting_points/template
 ## How the mod gets in
 
 - Built as `winmm.dll` (Rust cdylib, `cargo build --release`), dropped in `binaries\`; all
-  181 winmm exports forwarded to `\\.\GLOBALROOT\SystemRoot\System32\winmm.dll`
-  (`proxy_exports.txt`, `build.rs`). **version.dll does not work**: KnownDLLs pull the
+  181 winmm exports are jump stubs (`build.rs`, `proxy_exports.txt`) through a table that
+  DllMain fills from System32's winmm.dll (`src/proxy.rs`). Not linker forwarders: VS 2026's
+  linker (GitHub runners) rejects `\\.\GLOBALROOT\...` forwarders (2026-12-07). **version.dll does not work**: KnownDLLs pull the
   System32 copy in first via the api-ms-win-core-version apiset.
 - Mod files: `binaries\CK3Access\` (prism.dll + backends, `ck3access.log`, `gui_dump.txt`).
 - Startup: DllMain → init thread (log, build hash gate) → waits for the SDL window →
