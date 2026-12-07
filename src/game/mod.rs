@@ -7,4 +7,5 @@ pub mod gui;
 pub mod map;
 pub mod mem;
 pub mod mouse;
+pub mod rva;
 pub mod tooltip;

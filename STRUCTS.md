@@ -1,4 +1,6 @@
-# STRUCTS.md — memory layout (ck3.exe 1.21.0, sha256 859f0d38…a0aa28)
+# STRUCTS.md — memory layout (ck3.exe 1.21.0, sha256 859f0d38…a0aa28; unchanged in 1.21.1.1)
+
+RVAs below are the 1.21.0 ones; current values are in `src/game/rva.rs` / PATCH_TARGETS.md.
 
 All offsets verified on 2026-11-30 (session 1) with `tools/memscan.py`, `tools/dumpobj.py`,
 `tools/guitree.py` against the running main menu. Image base 0x140000000, ASLR on: always

@@ -87,7 +87,7 @@ def walk_visible(w, depth, out):
 
 
 def roots():
-    ctx = p.u64(p.base + 0x68B3B60)
+    ctx = p.u64(p.base + 0x69201E8)
     return {"root": p.u64(ctx + 0xD0), "tooltip": p.u64(ctx + 0xD8), "hovered": p.u64(ctx + 0xF8)}
 
 

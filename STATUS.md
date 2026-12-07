@@ -1,10 +1,26 @@
 # STATUS
 
-## Current state (2026-11-30, session 1, end)
+## Current state (2026-12-07, session 2)
 
-Game build 1.21.0. Mod 0.1.0. Test save: the latest in `Documents\Paradox Interactive\Crusader Kings III\save games`
-(an autosave of 1 Jan 1067, Duke Vratislav II of Bohemia); launch straight into it with
-`python tools/game.py start -continuelastsave`. User Agreement and Privacy Policy accepted by the user's decision.
+Game build 1.21.1.1 at `S:\steam\steamapps\common\Crusader Kings III` (Steam update + move; all RVAs ported,
+see PATCH_TARGETS.md). Mod 0.1.0. The user plays on another machine: nothing of theirs (logs, saves) is on this one.
+On this machine the game was first run 2026-12-07; User Agreement and Privacy Policy accepted on the user's
+instruction. No hand-made save yet: start a game to test in game (`-continuelastsave` works once an autosave exists).
+
+Session 2 (user report: "new game only gives a list of unlabelled buttons, cannot create a character"):
+- Ported to 1.21.1.1 (`src/game/rva.rs`, `tools/port.py`); on an unknown build the mod stays silent except
+  "loaded", which is likely what the user hit after the update.
+- New game screen: start-date tabs, scenario sub-tabs, character list (selected character marked), difficulty
+  selector, Ironman, DLC buttons (named by tooltip), "Play as any ruler", side panel with Start.
+- Character Designer (Custom Character -> Start) fully usable: sex/orientation, faith/culture buttons, name field
+  (Enter or Escape finishes typing), age/weight sliders, trait slots ("Add Trait, Personality") and the trait
+  picker (announced, focus on its first entry, stays in the list after a pick), skills as selectors
+  ("Diplomacy, 5, Poor", Left/Right), Finalize -> Submit -> game starts. Verified end to end.
+- Generic rules added: selector (value between two unlabelled arrows), rows need a common size, two same-named
+  buttons in separate groups are slots (not a list), a non-clickable transparent copy of a list entry is that
+  list's selected entry, single-checkbox button groups report their state, slot captions for unlabelled buttons,
+  picker lists opened by a click get focus, focus stays in place when the focused entry disappears, inline icons
+  repeated by the next word are not spoken.
 
 Principle (user, 2026-11-30): no per-screen code. Every fix is a generic rule over the Jomini widget tree, so DLC
 windows inherit it. Per-screen data is limited to optional window names (loc.rs) and the HUD section map.
@@ -46,6 +62,9 @@ Known issues:
 
 ## Next steps (in order)
 
+0. Not yet checked: "Change Appearance" (appearance editor) in the designer, the "Play as any ruler" map
+   selection, the Game Rules screen (should use the new selector rule), loading feedback (13 s silent after
+   Start). The designer's education trait / chosen traits are only named by tooltip (weak labels).
 1. Prefetch tooltip names: when a window opens, hover each weak-labelled item in the background (virtual
    pointer) and store the tooltip title, so items are named before the player reaches them. Then rerun the
    sweep (tools/sweep.py) and fix the next biggest generic pattern.

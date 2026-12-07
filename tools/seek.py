@@ -9,7 +9,7 @@ import sys
 import time
 from pathlib import Path
 
-LOG = Path(r"C:\Program Files (x86)\Steam\steamapps\common\Crusader Kings III\binaries\CK3Access\ck3access.log")
+LOG = Path(r"S:\steam\steamapps\common\Crusader Kings III\binaries\CK3Access\ck3access.log")
 pat = re.compile(sys.argv[1], re.I)
 key = sys.argv[2] if len(sys.argv) > 2 else "down"
 mx = int(sys.argv[3]) if len(sys.argv) > 3 else 60

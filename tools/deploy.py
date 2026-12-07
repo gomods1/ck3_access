@@ -11,8 +11,11 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-GAME = Path(r"C:\Program Files (x86)\Steam\steamapps\common\Crusader Kings III\binaries")
-PRISM = ROOT.parent.parent / "prism" / "prism-windows-x64" / "dynamic" / "release" / "bin"
+GAME = Path(r"S:\steam\steamapps\common\Crusader Kings III\binaries")
+_REL = Path("prism-windows-x64") / "dynamic" / "release" / "bin"
+PRISM = next(p for p in (ROOT.parent / "starting_points" / "dlls" / _REL,
+                         ROOT.parent.parent / "libs" / "prism" / _REL,
+                         ROOT.parent.parent / "prism" / _REL) if (p / "prism.dll").exists())
 MOD = GAME / "CK3Access"
 
 if "--remove" in sys.argv:

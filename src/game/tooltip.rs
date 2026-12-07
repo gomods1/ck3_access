@@ -10,9 +10,8 @@
 
 use super::classes::kind;
 use super::gui::{self, Widget};
-use super::mem;
+use super::{mem, rva};
 
-const RVA_GUI_CONTEXT: usize = 0x68B_3B60;
 const CTX_TIP_STACK: usize = 0x198;
 const CTX_TIP_COUNT: usize = 0x1A4;
 const TIP_ENTRY: usize = 0x20;
@@ -46,7 +45,7 @@ fn read_texts(root: Widget, tip: &mut Tooltip) {
 
 /// The topmost (most nested) tooltip on screen, with its owner.
 pub fn current() -> Option<Tooltip> {
-    let ctx = mem::ptr(mem::base() + RVA_GUI_CONTEXT)?;
+    let ctx = mem::ptr(mem::base() + rva::GUI_CONTEXT)?;
     let n = mem::read::<u32>(ctx + CTX_TIP_COUNT).unwrap_or(0) as usize;
     let mut tip = Tooltip::default();
     if n > 0 && n < 16 {

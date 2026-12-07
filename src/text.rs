@@ -34,9 +34,13 @@ pub fn clean(raw: &str) -> String {
                     name.push(f);
                 }
                 let word = icon_word(&name);
-                let rest: String = chars.clone().take(40).collect();
-                let rest = rest.trim_start().to_lowercase();
-                if !word.is_empty() && !rest.starts_with(word.split(' ').next().unwrap_or("")) {
+                // The visible word after the icon, skipping markup ("\x15L; Adventurer").
+                let rest = clean_plain(&chars.clone().take(60).collect::<String>()).to_lowercase();
+                let next = rest.split(|c: char| !c.is_alphanumeric()).find(|w| !w.is_empty()).unwrap_or("");
+                // Said already by the text after it: "\x16gold! 50" stays "gold 50", but
+                // "\x16government_type_adventurer! Adventurer" is just "Adventurer".
+                let repeated = !next.is_empty() && word.split(' ').any(|w| w.len() >= 3 && w == next);
+                if !word.is_empty() && !repeated {
                     if !out.ends_with(' ') && !out.is_empty() {
                         out.push(' ');
                     }
@@ -62,6 +66,36 @@ pub fn clean(raw: &str) -> String {
         }
     }
     res.trim().to_string()
+}
+
+/// Text with formatting runs and icons removed (lookahead helper for `clean`).
+fn clean_plain(raw: &str) -> String {
+    let mut out = String::new();
+    let mut chars = raw.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\u{15}' => {
+                if chars.peek() == Some(&'!') {
+                    chars.next();
+                } else {
+                    for f in chars.by_ref() {
+                        if f == ' ' {
+                            break;
+                        }
+                    }
+                }
+            }
+            '\u{16}' => {
+                for f in chars.by_ref() {
+                    if f == '!' {
+                        break;
+                    }
+                }
+            }
+            c => out.push(c),
+        }
+    }
+    out
 }
 
 fn icon_word(name: &str) -> String {
@@ -97,6 +131,10 @@ mod tests {
         assert_eq!(clean("\u{15}BOLD;SIZE:20 Title\u{15}!\n\nBody"), "Title Body");
         assert_eq!(clean("\u{16}harrying_widget! Harrying of the North"), "Harrying of the North");
         assert_eq!(clean("\u{16}gold_icon! 50"), "gold 50");
+        assert_eq!(
+            clean("Landless Adventurer in  \u{15}low \u{15}TOOLTIP:GOVERNMENT_TYPE,landless_adventurer_government \u{15}L; \u{16}government_type_adventurer! Adventurer\u{15}!\u{15}!\u{15}!"),
+            "Landless Adventurer in Adventurer"
+        );
         assert_eq!(
             clean("A \u{15}E; \u{15}TOOLTIP:GAME_CONCEPT,decision Decision\u{15}!\u{15}! that"),
             "A Decision that"

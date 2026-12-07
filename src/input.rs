@@ -10,8 +10,8 @@
 //!   Enter                   activate the focused item
 //!   Applications, Shift+Enter  right click the focused item (interaction menu)
 //! While an editbox has keyboard focus (Enter on it, or the game focused it), typing,
-//! Left/Right, Home/End, Backspace/Delete and Enter go to the game; typed characters are
-//! echoed; Escape leaves the editbox; Up/Down/Tab leave it and navigate.
+//! Left/Right, Home/End and Backspace/Delete go to the game; typed characters are
+//! echoed; Enter or Escape leaves the editbox; Up/Down/Tab leave it and navigate.
 //!   Ctrl+Up / Ctrl+Down     review buffer: deeper / back toward the top
 //!   Ctrl+Left / Ctrl+Right  previous / next review buffer
 
@@ -44,7 +44,8 @@ pub fn on_key(vk: u32, down: bool, repeat: bool, lp: isize) -> bool {
     }
     if let Some(_ed) = game::gui::editing() {
         match vk {
-            VK_ESCAPE => {
+            // Enter finishes a text field too (the game's name fields keep focus on Enter).
+            VK_ESCAPE | VK_RETURN => {
                 if down {
                     game::actions::unfocus_editbox();
                     speech::say(loc::t("done_editing"), false);

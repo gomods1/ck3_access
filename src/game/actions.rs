@@ -18,13 +18,11 @@ use std::sync::Mutex;
 
 use super::classes::kind;
 use super::gui::Widget;
-use super::mem;
+use super::{mem, rva};
 use crate::{info, warn};
 
 const SLOT_PRESS: usize = 32;
 const SLOT_RELEASE: usize = 33;
-const RVA_PRESS: usize = 0x406_E030;
-const RVA_RELEASE: usize = 0x406_E110;
 
 type MouseHandler = unsafe extern "system" fn(this: usize, event: *mut u8);
 
@@ -59,7 +57,7 @@ pub fn click(w: Widget, button: MouseButton) -> bool {
         warn!("click: not a button: {}", w.describe());
         return false;
     }
-    let (Some(press), Some(_)) = (handler(w, SLOT_PRESS, RVA_PRESS), handler(w, SLOT_RELEASE, RVA_RELEASE)) else {
+    let (Some(press), Some(_)) = (handler(w, SLOT_PRESS, rva::BUTTON_PRESS), handler(w, SLOT_RELEASE, rva::BUTTON_RELEASE)) else {
         return false;
     };
     info!("press({button:?}) {}", w.describe());
@@ -68,12 +66,9 @@ pub fn click(w: Widget, button: MouseButton) -> bool {
     handled
 }
 
-const RVA_GUI_CONTEXT: usize = 0x68B_3B60;
 const CTX_KEYBOARD_FOCUS: usize = 0x100;
 const SLOT_FOCUS_IN: usize = 40;
 const SLOT_FOCUS_OUT: usize = 41;
-const RVA_EDIT_FOCUS_IN: usize = 0x411_DCA0;
-const RVA_EDIT_FOCUS_OUT: usize = 0x411_DF50;
 
 type FocusIn = unsafe extern "system" fn(this: usize, event: *mut u8);
 type FocusOut = unsafe extern "system" fn(this: usize);
@@ -85,8 +80,8 @@ pub fn focus_editbox(w: Widget) -> bool {
     if !w.is(kind::EDITBOX) {
         return false;
     }
-    let Some(ctx) = mem::ptr(mem::base() + RVA_GUI_CONTEXT) else { return false };
-    let Some(f) = handler(w, SLOT_FOCUS_IN, RVA_EDIT_FOCUS_IN) else { return false };
+    let Some(ctx) = mem::ptr(mem::base() + rva::GUI_CONTEXT) else { return false };
+    let Some(f) = handler(w, SLOT_FOCUS_IN, rva::EDIT_FOCUS_IN) else { return false };
     unfocus_editbox();
     unsafe {
         std::ptr::write_unaligned((ctx + CTX_KEYBOARD_FOCUS) as *mut usize, w.0);
@@ -100,14 +95,14 @@ pub fn focus_editbox(w: Widget) -> bool {
 
 /// Take keyboard focus away from the editbox that has it (slot 41, RVA 0x411DF50).
 pub fn unfocus_editbox() {
-    let Some(ctx) = mem::ptr(mem::base() + RVA_GUI_CONTEXT) else { return };
+    let Some(ctx) = mem::ptr(mem::base() + rva::GUI_CONTEXT) else { return };
     let Some(old) = mem::ptr(ctx + CTX_KEYBOARD_FOCUS).and_then(Widget::from_ptr) else { return };
     if !old.is(kind::EDITBOX) {
         return;
     }
     let Some(vt) = mem::ptr(old.0) else { return };
     let Some(f) = mem::ptr(vt + 8 * SLOT_FOCUS_OUT) else { return };
-    if f != mem::base() + RVA_EDIT_FOCUS_OUT {
+    if f != mem::base() + rva::EDIT_FOCUS_OUT {
         warn!("editbox focus-out slot mismatch");
         return;
     }
@@ -118,7 +113,6 @@ pub fn unfocus_editbox() {
     }
 }
 
-const RVA_SCROLLBAR_ACTION: usize = 0x412_3090;
 const SB_VALUE: usize = 0x418;
 const SB_MAX: usize = 0x420;
 const SB_STEP: usize = 0x424;
@@ -145,14 +139,13 @@ pub fn scroll_by(bar: Widget, amount: f32) -> bool {
     }
     unsafe {
         std::ptr::write_unaligned((bar.0 + SB_STEP) as *mut f32, amount.abs());
-        let f: ScrollAction = std::mem::transmute(mem::base() + RVA_SCROLLBAR_ACTION);
+        let f: ScrollAction = std::mem::transmute(mem::base() + rva::SCROLLBAR_ACTION);
         f(bar.0, if amount > 0.0 { 1 } else { 2 });
         std::ptr::write_unaligned((bar.0 + SB_STEP) as *mut f32, step);
     }
     mem::read::<f32>(bar.0 + SB_VALUE).map(|v| v != value).unwrap_or(false)
 }
 
-const RVA_DROPDOWN_PRESS: usize = 0x412_64C0;
 
 /// Open / close a CPdxGuiDropdown: its own mouse press handler (vtable slot 32,
 /// RVA 0x41264C0; left button toggles the list via 0x41254D0).
@@ -160,12 +153,11 @@ pub fn toggle_dropdown(dd: Widget) -> bool {
     if !dd.is(kind::DROPDOWN) {
         return false;
     }
-    let Some(f) = handler(dd, SLOT_PRESS, RVA_DROPDOWN_PRESS) else { return false };
+    let Some(f) = handler(dd, SLOT_PRESS, rva::DROPDOWN_PRESS) else { return false };
     info!("toggle dropdown {}", dd.describe());
     send(dd, f, MouseButton::Left)
 }
 
-const RVA_DROPDOWN_SELECT: usize = 0x412_58F0;
 type DropdownSelect = unsafe extern "system" fn(this: usize, unused: usize, index: *const [i32; 2]);
 
 /// Choose option `index` of a dropdown: the dropdown's own select routine (RVA
@@ -173,13 +165,13 @@ type DropdownSelect = unsafe extern "system" fn(this: usize, unused: usize, inde
 /// and fires `onselectionchanged`. Verified 2026-11-30 by reading +0x428 of open
 /// dropdowns ("Sort by: Rank" = (0, 1)).
 pub fn select_dropdown(dd: Widget, index: usize) -> bool {
-    if !dd.is(kind::DROPDOWN) || handler(dd, SLOT_PRESS, RVA_DROPDOWN_PRESS).is_none() {
+    if !dd.is(kind::DROPDOWN) || handler(dd, SLOT_PRESS, rva::DROPDOWN_PRESS).is_none() {
         return false;
     }
     let sel = [0i32, index as i32];
     info!("select dropdown option {index} {}", dd.describe());
     unsafe {
-        let f: DropdownSelect = std::mem::transmute(mem::base() + RVA_DROPDOWN_SELECT);
+        let f: DropdownSelect = std::mem::transmute(mem::base() + rva::DROPDOWN_SELECT);
         f(dd.0, 0, &sel);
     }
     true
@@ -192,7 +184,7 @@ pub fn pump() {
     if Widget::from_ptr(w.0).is_none() {
         return;
     }
-    if let Some(release) = handler(w, SLOT_RELEASE, RVA_RELEASE) {
+    if let Some(release) = handler(w, SLOT_RELEASE, rva::BUTTON_RELEASE) {
         let handled = send(w, release, button);
         info!("release({button:?}) handled={handled}");
     }

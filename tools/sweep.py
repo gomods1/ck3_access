@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-MODDIR = Path(r"C:\Program Files (x86)\Steam\steamapps\common\Crusader Kings III\binaries\CK3Access")
+MODDIR = Path(r"S:\steam\steamapps\common\Crusader Kings III\binaries\CK3Access")
 LOG = MODDIR / "ck3access.log"
 ITEMS = MODDIR / "items_dump.txt"
 KEYS = sys.argv[1:] or ["f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10", "c", "v", "0", "q", "comma", "p", "l"]

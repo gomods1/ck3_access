@@ -10,20 +10,18 @@
 //! The GUI context calls it every frame (RVA 0x41E2CB0 / 0x41E4080) to update hover and
 //! tooltips. Verified 2026-11-30: mode 1 + position over a DLC icon shows its tooltip.
 
-use super::mem;
+use super::{mem, rva};
 use crate::{info, warn};
 
-const RVA_GUI_CONTEXT: usize = 0x68B_3B60;
 const CTX_MOUSE: usize = 0x300;
-const RVA_MOUSE_SDL_VT: usize = 0x50B_2340;
 const M_X: usize = 0x14;
 const M_Y: usize = 0x18;
 const M_MODE: usize = 0x48;
 
 fn mouse_obj() -> Option<usize> {
-    let ctx = mem::ptr(mem::base() + RVA_GUI_CONTEXT)?;
+    let ctx = mem::ptr(mem::base() + rva::GUI_CONTEXT)?;
     let m = mem::ptr(ctx + CTX_MOUSE)?;
-    if mem::ptr(m)? != mem::base() + RVA_MOUSE_SDL_VT {
+    if mem::ptr(m)? != mem::base() + rva::MOUSE_SDL_VT {
         warn!("mouse object has unexpected vtable");
         return None;
     }

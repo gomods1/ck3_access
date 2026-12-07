@@ -8,7 +8,8 @@
 | Login / account | `login_window`, `create_account_window` (gui/pdx_account) | confirmation | | not started | native game GUI; part of the mod |
 | Paradox Launcher | separate process `launcher/dowser.exe` (Electron) | — | — | not checked | NOT game GUI. Mod's tools launch ck3.exe directly. Must check what a player gets from Steam's Play button and either make the launcher work or document how to skip it |
 | Load game | `mainmenu_load`, `save_game_window` | | | not started | |
-| Bookmarks / new game | `frontend_bookmarks` | `_layer_` | | not started | |
+| Bookmarks / new game | `frontend_bookmarks` | `_layer_` | tier C | verified 2026-12-07 | date tabs, scenario sub-tabs, character list, difficulty selector, side panel + Start |
+| Character Designer | `ruler_designer` (gui/ruler_designer*.gui) | top | tier C | verified 2026-12-07 (appearance editor not checked) | Custom Character -> Start; Finalize -> `basic_confirmation_popup` -> game |
 | Game rules | `game_rules` | confirmation | | not started | |
 | Credits | `JominiCreditsWindow`, `JominiFrontEndCreditsView` | `_layer_` | | not started | |
 | Achievements | `achievements_window` | confirmation | | not started | |

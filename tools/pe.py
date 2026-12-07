@@ -3,7 +3,7 @@ import struct
 import capstone
 import pefile
 
-EXE = r"C:\Program Files (x86)\Steam\steamapps\common\Crusader Kings III\binaries\ck3.exe"
+EXE = r"S:\steam\steamapps\common\Crusader Kings III\binaries\ck3.exe"
 data = open(EXE, "rb").read()
 pe = pefile.PE(data=data, fast_load=True)
 BASE = pe.OPTIONAL_HEADER.ImageBase

@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-BIN = Path(r"C:\Program Files (x86)\Steam\steamapps\common\Crusader Kings III\binaries")
+BIN = Path(r"S:\steam\steamapps\common\Crusader Kings III\binaries")
 DOCS = Path.home() / "Documents" / "Paradox Interactive" / "Crusader Kings III"
 PIDF = ROOT / "re" / "ck3.pid"
 MODLOG = BIN / "CK3Access" / "ck3access.log"

@@ -19,6 +19,7 @@ pub fn t(key: &'static str) -> &'static str {
         "selected" => "selected",
         "checkbox" => "checkbox",
         "slider" => "slider",
+        "selector" => "selector",
         "dropdown" => "dropdown",
         "edit" => "edit",
         "space" => "space",

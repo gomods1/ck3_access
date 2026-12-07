@@ -7,10 +7,10 @@ use sha2::{Digest, Sha256};
 
 use crate::{info, warn};
 
-/// ck3.exe builds whose RVAs are recorded in PATCH_TARGETS.md.
+/// ck3.exe builds whose RVAs are in rva.rs (described in PATCH_TARGETS.md).
 const SUPPORTED: &[(&str, &str)] = &[(
-    "859f0d380098adcb130eb9d453458222749fcdf6d46126ad0ed99d78f9a0aa28",
-    "1.21.0 (titus release/1.21.0)",
+    "15c966f3133490915d540c141a7bbb1f3ec08d67e8ba55ae922c86ec8347a48a",
+    "1.21.1.1 (Florin)",
 )];
 
 static SUPPORTED_BUILD: AtomicBool = AtomicBool::new(false);

@@ -1,9 +1,8 @@
 //! Typed access to the Jomini GUI widget tree. Offsets: STRUCTS.md.
 
 use super::classes::{kind, WIDGET_CLASSES};
-use super::mem;
+use super::{mem, rva};
 
-const RVA_GUI_CONTEXT: usize = 0x68B_3B60;
 const CTX_ROOT: usize = 0xD0;
 const CTX_TOOLTIP_ROOT: usize = 0xD8;
 const CTX_HOVERED: usize = 0xF8;
@@ -34,7 +33,7 @@ pub const FLAG_TRANSPARENT: u32 = 0x20;
 pub struct Widget(pub usize);
 
 pub fn context() -> Option<usize> {
-    mem::ptr(mem::base() + RVA_GUI_CONTEXT)
+    mem::ptr(mem::base() + rva::GUI_CONTEXT)
 }
 
 pub fn root() -> Option<Widget> {

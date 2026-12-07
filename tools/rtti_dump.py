@@ -13,7 +13,7 @@ import sys
 import numpy as np
 import pefile
 
-EXE = sys.argv[1] if len(sys.argv) > 1 else r"C:\Program Files (x86)\Steam\steamapps\common\Crusader Kings III\binaries\ck3.exe"
+EXE = sys.argv[1] if len(sys.argv) > 1 else r"S:\steam\steamapps\common\Crusader Kings III\binaries\ck3.exe"
 
 data = open(EXE, "rb").read()
 pe = pefile.PE(data=data, fast_load=True)

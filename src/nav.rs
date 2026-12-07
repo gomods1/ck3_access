@@ -132,7 +132,7 @@ pub struct Item {
 impl Item {
     fn spoken(&self) -> String {
         let mut s = self.label.clone();
-        if !self.extra.is_empty() {
+        if !self.extra.is_empty() && !self.extra.eq_ignore_ascii_case(&self.label) {
             s = format!("{s}, {}", self.extra);
         }
         if !self.role.is_empty() {
@@ -180,6 +180,8 @@ pub struct Nav {
     /// A dropdown was opened: items before, and when.
     before_open: Vec<Widget>,
     open_wait: Option<Instant>,
+    /// A plain button was activated: items before, and when (a picker list may open).
+    clicked: Option<Instant>,
     /// The dropdown whose list is open, with its options in order.
     open_dropdown: Option<(Widget, Vec<Widget>)>,
     refocus_dropdown: Option<(Widget, Instant)>,
@@ -210,13 +212,13 @@ fn first_message(items: &[Item]) -> Option<String> {
 impl Nav {
     pub fn new() -> Self {
         let t = Instant::now();
-        Nav { window: None, items: Vec::new(), index: None, last_scan: t, entered: t, message: None, last_sig: 0, stable_scans: 0, tip_wait: None, pointer_armed: false, scope: None, stale_tip: None, tip_gap: true, user_moved: false, pending_value: None, scroll_follow: None, map: crate::mapcursor::MapCursor::new(), before_open: Vec::new(), open_wait: None, open_dropdown: None, refocus_dropdown: None, truncated: false }
+        Nav { window: None, items: Vec::new(), index: None, last_scan: t, entered: t, message: None, last_sig: 0, stable_scans: 0, tip_wait: None, pointer_armed: false, scope: None, stale_tip: None, tip_gap: true, user_moved: false, pending_value: None, scroll_follow: None, map: crate::mapcursor::MapCursor::new(), before_open: Vec::new(), open_wait: None, clicked: None, open_dropdown: None, refocus_dropdown: None, truncated: false }
     }
 }
 
 fn humanize(name: &str) -> String {
     let mut s = format!(" {} ", name.replace('_', " "));
-    for noise in [" tutorial uses this ", " tutorial highlight ", " tutorial ", " button ", " tab ", " shortcut ", " container ", " widget ", " window "] {
+    for noise in [" tutorial uses this ", " tutorial highlight ", " tutorial ", " scrollbar ", " button ", " tab ", " shortcut ", " container ", " widget ", " window "] {
         while s.contains(noise) {
             s = s.replace(noise, " ");
         }
@@ -226,7 +228,10 @@ fn humanize(name: &str) -> String {
 
 /// Container names that say nothing about what is inside.
 fn generic_name(n: &str) -> bool {
+    // Names that state a layout condition ("current_traits_less_than_equal_6").
+    let condition = ["_than_", "_equal", "_or_more", "_or_less"].iter().any(|c| n.contains(c));
     n.is_empty()
+        || condition
         || ["expander", "spacer", "hbox", "vbox", "layout", "container", "holder", "content", "root", "background", "bg", "frame", "margin", "flowcontainer", "size_widget", "progress_frame", "icon", "button"]
             .iter()
             .any(|g| n == *g || n.starts_with(&format!("{g}_")) || n.ends_with(&format!("_{g}")))
@@ -263,7 +268,24 @@ fn is_row(c: Widget) -> bool {
         f
     };
     let _ = has_portrait_row;
-    if same_shape < 3 {
+    if same_shape < 3 || is_selector_holder(c) {
+        return false;
+    }
+    // Rows of one list also share a width (a column) or a height (a strip). Unrelated
+    // panels of a screen (a top bar, a sidebar, a bottom bar) can share a shape but not
+    // a size.
+    let (cw, ch) = c.size();
+    let near = |a: f32, b: f32| (a - b).abs() <= 0.1 * a.abs().max(b.abs()).max(1.0);
+    let same_size = p
+        .children()
+        .into_iter()
+        .filter(|s| !s.self_hidden() && (s.class_name(), s.name(), s.children().len()) == key)
+        .filter(|s| {
+            let (w, h) = s.size();
+            near(w, cw) || near(h, ch)
+        })
+        .count();
+    if same_size < 3 {
         return false;
     }
     let mut buttons = 0;
@@ -291,6 +313,80 @@ fn is_row(c: Widget) -> bool {
         true
     });
     !repeated_named && texts >= 1 && (portrait || buttons >= 2)
+}
+
+/// The two arrow buttons of a selector: a container whose only controls are two buttons
+/// without any text of their own, left and right of the value text between them.
+fn selector_arrows(c: Widget) -> Option<(Widget, Widget)> {
+    if c.is(kind::BUTTON) || count_buttons(c) != 2 {
+        return None;
+    }
+    let kids: Vec<Widget> = c.children().into_iter().filter(|k| !k.self_hidden()).collect();
+    let buttons: Vec<Widget> = kids.iter().copied().filter(|k| k.is(kind::BUTTON) && !k.transparent()).collect();
+    if buttons.len() != 2 || buttons.iter().any(|b| text_of_subtree(*b).is_some() || !b.name().is_empty()) {
+        return None;
+    }
+    let mid = |w: Widget| {
+        let (x, _, w, _) = w.rect();
+        x + w / 2.0
+    };
+    let (a, b) = if mid(buttons[0]) <= mid(buttons[1]) { (buttons[0], buttons[1]) } else { (buttons[1], buttons[0]) };
+    let value_between = kids
+        .iter()
+        .any(|k| k.is(kind::TEXT) && k.text().is_some() && mid(a) < mid(*k) && mid(*k) < mid(b));
+    value_between.then_some((a, b))
+}
+
+fn is_selector(c: Widget) -> bool {
+    selector_arrows(c).is_some()
+}
+
+/// A selector's texts in tree order, split at its arrows: (before the decrease arrow,
+/// the rest). A skill row gives (["Diplomacy", "Poor"], ["5"]).
+fn selector_texts(c: Widget) -> (Vec<String>, Vec<String>) {
+    let Some((a, b)) = selector_arrows(c) else { return (Vec::new(), Vec::new()) };
+    let (mut before, mut rest) = (Vec::new(), Vec::new());
+    let mut passed = false;
+    c.walk_visible(&mut |w, _| {
+        if w == a || w == b {
+            passed = true;
+            return false;
+        }
+        if let Some(t) = w.text() {
+            if passed { rest.push(t) } else { before.push(t) }
+        }
+        true
+    });
+    (before, rest)
+}
+
+/// (label, value) of a selector: the first text before its arrows names it (else the
+/// caption in front of it); the value comes first, then the other texts ("5, Poor").
+fn selector_label_value(c: Widget) -> (String, String) {
+    let (before, rest) = selector_texts(c);
+    let mut before = before.into_iter();
+    let label = before
+        .next()
+        .or_else(|| prev_title(c).map(|t| t.trim_end_matches(':').trim().to_string()).filter(|t| !t.is_empty()))
+        .unwrap_or_else(|| humanize(&c.name()));
+    let value: Vec<String> = rest.into_iter().chain(before).collect();
+    (label, value.join(", "))
+}
+
+/// True if `c` holds a selector and nothing else to click (a skill row): the selector is
+/// the item, not the row.
+fn is_selector_holder(c: Widget) -> bool {
+    if count_buttons(c) != 2 {
+        return false;
+    }
+    let mut found = false;
+    c.walk_visible(&mut |w, _| {
+        if !found && is_selector(w) {
+            found = true;
+        }
+        !found && !w.is(kind::BUTTON)
+    });
+    found
 }
 
 fn count_portraits_uncached(w: Widget) -> usize {
@@ -368,6 +464,79 @@ fn prev_title(c: Widget) -> Option<String> {
             }
             if count_buttons(*s) > 0 {
                 break;
+            }
+        }
+        w = p;
+    }
+    None
+}
+
+/// Checkbox state of a button: its own, or that of the one checkbox inside a clickable
+/// group ("[x] Ironman Mode" is a button group around a check button and a caption).
+fn checked_state(b: Widget) -> Option<bool> {
+    if let Some(v) = b.checked() {
+        return Some(v);
+    }
+    let mut checks = Vec::new();
+    b.walk_visible(&mut |w, _| {
+        if w.is(kind::CHECK) {
+            checks.push(w);
+        }
+        true
+    });
+    match checks.as_slice() {
+        [one] => one.checked(),
+        _ => None,
+    }
+}
+
+/// The name of the clickable list entry a "selected copy" stands in for: a named button
+/// with a click handler in a hidden sibling of the copy (or of its parent).
+fn replaced_entry_name(copy: Widget) -> Option<String> {
+    fn find(w: Widget, depth: usize) -> Option<String> {
+        if w.is(kind::BUTTON) && w.has_onclick() && !w.name().is_empty() {
+            return Some(w.name());
+        }
+        if depth == 0 {
+            return None;
+        }
+        w.children().into_iter().find_map(|c| find(c, depth - 1))
+    }
+    let mut w = copy;
+    for _ in 0..2 {
+        let p = w.parent()?;
+        for s in p.children() {
+            if s != w && s.self_hidden() {
+                if let Some(n) = find(s, 3) {
+                    return Some(n);
+                }
+            }
+        }
+        w = p;
+    }
+    None
+}
+
+/// The caption of the slot an unlabelled button sits in ("Personality" before an "add
+/// trait" button): the nearest earlier text, or short text-only block, among the
+/// earlier siblings of the button or its first ancestors. None as soon as another
+/// control comes first (then the caption belongs to a group, not to this button).
+fn slot_title(b: Widget) -> Option<String> {
+    let mut w = b;
+    for _ in 0..4 {
+        let p = w.parent()?;
+        let sibs = p.children();
+        let pos = sibs.iter().position(|s| *s == w)?;
+        for s in sibs[..pos].iter().rev() {
+            if s.self_hidden() {
+                continue;
+            }
+            if s.is(kind::BUTTON) || count_buttons(*s) > 0 {
+                return None;
+            }
+            if let Some(t) = s.text().or_else(|| text_of_subtree(*s)) {
+                let t = t.trim_end_matches(':').trim().to_string();
+                return (!t.is_empty() && t.chars().count() <= 40).then_some(t);
             }
         }
         w = p;
@@ -730,6 +899,28 @@ fn collect_from(root: Widget, win: Widget, title: &str) -> Vec<Item> {
             // A button_group with its own onclick is the control (the icon button and
             // caption inside are its parts); one without just groups other buttons.
             if c.class_name() == "ButtonGroup" && !c.has_onclick() {
+                // CK3 shows the current choice of a list as a non-clickable copy of its
+                // entry (the chosen bookmark character): one item, marked selected, in
+                // the list of the entries it replaces.
+                if c.transparent() && count_buttons(c) == 0 {
+                    let texts = texts_of_subtree(c);
+                    if !texts.is_empty() {
+                        let section = replaced_entry_name(c).map(|n| format!("list:{n}")).unwrap_or_default();
+                        dest.push(Item {
+                            widget: c,
+                            label: texts.join(", "),
+                            is_button: true,
+                            disabled: false,
+                            weak_label: false,
+                            selected: true,
+                            section,
+                            extra: String::new(),
+                            checked: None,
+                            role: "",
+                        });
+                        return false;
+                    }
+                }
                 return true;
             }
             // Mouse-transparent without click handlers: decoration (portraits, coat of
@@ -764,6 +955,13 @@ fn collect_from(root: Widget, win: Widget, title: &str) -> Vec<Item> {
                     weak_label = false;
                 }
             }
+            // An unlabelled button under a caption ("Personality: [add trait]"): the
+            // caption tells what it is for (kept when the tooltip renames the button).
+            if weak_label && extra.is_empty() && role.is_empty() {
+                if let Some(t) = slot_title(c).filter(|t| !t.eq_ignore_ascii_case(&label)) {
+                    extra = t;
+                }
+            }
             let selected = c.transparent() && has_click;
             dest.push(Item {
                 widget: c,
@@ -774,10 +972,28 @@ fn collect_from(root: Widget, win: Widget, title: &str) -> Vec<Item> {
                 selected,
                 section: String::new(),
                 extra,
-                checked: c.checked(),
+                checked: checked_state(c),
                 role,
             });
             return false; // a button's texts are its label
+        }
+        // A value between two unlabelled arrow buttons (difficulty, game rules): one item,
+        // changed with Left / Right like a slider.
+        if is_selector(c) {
+            let (label, value) = selector_label_value(c);
+            dest.push(Item {
+                widget: c,
+                label,
+                is_button: true,
+                disabled: false,
+                weak_label: false,
+                selected: false,
+                section: String::new(),
+                extra: value,
+                checked: None,
+                role: "selector",
+            });
+            return false;
         }
         // A row of a repeated list (a character in the finder): one item for the whole
         // row; Enter / right click act on its main control.
@@ -824,7 +1040,7 @@ fn collect_from(root: Widget, win: Widget, title: &str) -> Vec<Item> {
                         selected: false,
                         section: section.clone(),
                         extra,
-                        checked: b.checked(),
+                        checked: checked_state(b),
                         role: "",
                     });
                     return false;
@@ -834,7 +1050,9 @@ fn collect_from(root: Widget, win: Widget, title: &str) -> Vec<Item> {
             return false;
         }
         if c.is(kind::EDITBOX) {
-            let label = prev_title(c).unwrap_or_else(|| humanize(&c.name()));
+            let label = prev_title(c)
+                .map(|t| t.trim_end_matches(':').trim().to_string())
+                .unwrap_or_else(|| humanize(&c.name()));
             dest.push(Item {
                 widget: c,
                 label,
@@ -923,11 +1141,12 @@ fn collect_from(root: Widget, win: Widget, title: &str) -> Vec<Item> {
     }
     // Drop captions already used as a sibling button's label, and texts that are part of
     // an icon button's container label.
+    let norm = |s: &str| s.trim_end_matches(':').trim().to_lowercase();
     let control_labels: std::collections::HashSet<String> =
-        body.iter().filter(|b| b.is_button).map(|b| b.label.clone()).collect();
+        body.iter().filter(|b| b.is_button).map(|b| norm(&b.label)).collect();
     let mut out: Vec<Item> = Vec::new();
     for it in body {
-        if !it.is_button && control_labels.contains(&it.label) {
+        if !it.is_button && control_labels.contains(&norm(&it.label)) {
             continue;
         }
         if !it.is_button && consumed.iter().any(|c| it.widget != *c && related(it.widget, *c)) {
@@ -948,7 +1167,7 @@ fn collect_from(root: Widget, win: Widget, title: &str) -> Vec<Item> {
 /// own structure: tab bars (buttons bound to the tab_N / sub_tab_N shortcuts), lists
 /// (several items built from the same named template), the rest of the window.
 fn section_key(it: &Item, name_counts: &std::collections::HashMap<String, usize>) -> String {
-    if it.role == "row" || (it.section.starts_with("list:") && it.section.contains('@')) {
+    if it.role == "row" || it.section.starts_with("list:") {
         return it.section.clone();
     }
     if let Some(sc) = it.widget.shortcut() {
@@ -971,8 +1190,22 @@ fn section_key(it: &Item, name_counts: &std::collections::HashMap<String, usize>
 /// their first item.
 fn assign_sections(items: &mut Vec<Item>) {
     let mut counts = std::collections::HashMap::new();
+    let mut by_name: std::collections::HashMap<String, Vec<Widget>> = std::collections::HashMap::new();
     for it in items.iter().filter(|i| i.is_button) {
         *counts.entry(it.widget.name()).or_insert(0usize) += 1;
+        by_name.entry(it.widget.name()).or_default().push(it.widget);
+    }
+    // Two same-named buttons in separate parts of a form ("add trait" under Personality
+    // and under Other Traits) are two slots, kept in place; two options of one group
+    // (sharing a parent or grandparent) are a list.
+    let up2 = |w: Widget| [w.parent(), w.parent().and_then(|p| p.parent())];
+    for (name, ws) in &by_name {
+        if let [a, b] = ws.as_slice() {
+            let (pa, pb) = (up2(*a), up2(*b));
+            if !pa.iter().flatten().any(|x| pb.contains(&Some(*x))) {
+                counts.insert(name.clone(), 1);
+            }
+        }
     }
     for it in items.iter_mut() {
         it.section = section_key(it, &counts);
@@ -1097,6 +1330,14 @@ impl Nav {
         }
         let cur = self.index.and_then(|i| self.items.get(i)).map(|i| i.widget);
         let cur_label = self.index.and_then(|i| self.items.get(i)).map(|i| i.label.clone()).unwrap_or_default();
+        // Where focus was, as (section, position in it): the fallback when the focused
+        // entry goes away (a trait taken from the picker list).
+        let cur_place = self.index.and_then(|i| self.items.get(i)).map(|it| {
+            let sec = it.section.clone();
+            let pos = self.items[..self.index.unwrap_or(0)].iter().filter(|o| o.section == sec).count();
+            (sec, pos)
+        });
+        let mut focus_lost = false;
         let mut items = items;
         for it in items.iter_mut().filter(|i| i.weak_label) {
             if let Some(old) = self.items.iter().find(|o| o.widget == it.widget && !o.weak_label) {
@@ -1131,6 +1372,15 @@ impl Nav {
             let first = cur_label.split(", ").next().unwrap_or("");
             (!first.is_empty()).then(|| self.items.iter().position(|i| i.label.starts_with(first))).flatten()
         });
+        if self.index.is_none() {
+            if let Some((sec, pos)) = &cur_place {
+                let in_sec: Vec<usize> = (0..self.items.len()).filter(|i| &self.items[*i].section == sec).collect();
+                if let Some(&i) = in_sec.get(*pos).or(in_sec.last()) {
+                    self.index = Some(i);
+                    focus_lost = true;
+                }
+            }
+        }
         // HUD values change all the time; they are read on demand, not announced.
         if !new_texts.is_empty() && w != HUD && !self.truncated {
             let line = new_texts.join(". ");
@@ -1174,6 +1424,37 @@ impl Nav {
                 self.open_wait = None;
             }
         }
+        // A button opened a picker inside the window (the trait list of the character
+        // designer): a list that was not there before. Say it and start on its first entry.
+        if let Some(t) = self.clicked {
+            if t.elapsed() < Duration::from_secs(2) {
+                let fresh = |s: &str| {
+                    let mut n = 0;
+                    for i in self.items.iter().filter(|i| i.section == s) {
+                        if self.before_open.contains(&i.widget) {
+                            return 0;
+                        }
+                        n += 1;
+                    }
+                    n
+                };
+                let new_list = self
+                    .items
+                    .iter()
+                    .map(|i| i.section.clone())
+                    .find(|s| s.starts_with("list:") && fresh(s) >= 3);
+                if let Some(sec) = new_list {
+                    self.clicked = None;
+                    let n = fresh(&sec);
+                    let first = self.items.iter().position(|i| i.section == sec).unwrap_or(0);
+                    speech::say(&format!("{}, {} {}", section_name(&sec), n, loc::t("items")), false);
+                    self.focus(first, true);
+                    return;
+                }
+            } else {
+                self.clicked = None;
+            }
+        }
         // A list (event options...) filled in after the window was announced and the
         // player has not moved yet: start on its first entry.
         if !self.user_moved && self.entered.elapsed() < Duration::from_secs(3) {
@@ -1184,6 +1465,13 @@ impl Nav {
                     return;
                 }
             }
+        }
+        if focus_lost {
+            // The focused entry went away: say where focus landed.
+            if let Some(i) = self.index {
+                self.focus(i, true);
+            }
+            return;
         }
         if self.index.is_none() {
             // The focused item went away: land on the first available button.
@@ -1459,12 +1747,18 @@ impl Nav {
                 x = p.parent();
             }
         }
+        if it.role == "selector" {
+            self.adjust(1); // Enter steps forward, like Right
+            return;
+        }
         if it.role == "edit" {
             if actions::focus_editbox(it.widget) {
                 speech::say(loc::t("editing"), false);
             }
             return;
         }
+        self.before_open = self.items.iter().map(|i| i.widget).collect();
+        self.clicked = Some(Instant::now());
         if !actions::click(it.widget, MouseButton::Left) {
             info!("click not handled");
         }
@@ -1562,11 +1856,15 @@ impl Nav {
     pub fn adjust(&mut self, delta: i32) -> bool {
         let Some(i) = self.index else { return false };
         let it = self.items[i].clone();
-        if it.role != "slider" {
-            return false;
-        }
-        // Scrollbar children: [decrease, increase, track, thumb] (settings sliders, 1.21).
-        let kids: Vec<Widget> = it.widget.children().into_iter().filter(|k| k.is(kind::BUTTON)).collect();
+        let kids: Vec<Widget> = match it.role {
+            // Scrollbar children: [decrease, increase, track, thumb] (settings sliders, 1.21).
+            "slider" => it.widget.children().into_iter().filter(|k| k.is(kind::BUTTON)).collect(),
+            "selector" => match selector_arrows(it.widget) {
+                Some((prev, next)) => vec![prev, next],
+                None => return true,
+            },
+            _ => return false,
+        };
         let target = if delta < 0 { kids.first() } else { kids.get(1) };
         if let Some(b) = target {
             actions::click(*b, MouseButton::Left);
@@ -1582,7 +1880,7 @@ impl Nav {
             return;
         }
         self.pending_value = None;
-        if let Some(on) = w.checked() {
+        if let Some(on) = checked_state(w) {
             if let Some(it) = self.index.and_then(|i| self.items.get_mut(i)).filter(|it| it.widget == w) {
                 it.checked = Some(on);
             }
@@ -1592,7 +1890,11 @@ impl Nav {
         if w.is(kind::EDITBOX) {
             return;
         }
-        let value = w.parent().map(texts_of_subtree).unwrap_or_default().join(", ");
+        let value = if is_selector(w) {
+            selector_label_value(w).1
+        } else {
+            w.parent().map(texts_of_subtree).unwrap_or_default().join(", ")
+        };
         if let Some(it) = self.index.and_then(|i| self.items.get_mut(i)).filter(|it| it.widget == w) {
             it.extra = value.clone();
         }
