@@ -40,6 +40,12 @@ def main():
         subprocess.run(["cargo", "build", "--release"], cwd=ROOT, check=True)
 
     dll = ROOT / "target" / "release" / "winmm.dll"
+    # Every winmm export must forward to the system DLL (build.rs); a linker that dropped the
+    # forwarders would ship a DLL that breaks the game.
+    exports = sum(1 for l in (ROOT / "proxy_exports.txt").read_text().splitlines() if l.strip() and not l.startswith("#"))
+    forwards = dll.read_bytes().count(b"GLOBALROOT")
+    if forwards < exports:
+        sys.exit(f"winmm.dll has {forwards} forwarders, expected {exports}")
     files = [(dll, "winmm.dll"), (ROOT / "README.md", "CK3Access/README.md")]
     files += [(PRISM_BIN / n, f"CK3Access/{n}") for n in BACKENDS]
     files.append((PRISM / "NOTICE", "CK3Access/licenses/Prism/NOTICE"))
