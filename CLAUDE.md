@@ -37,6 +37,11 @@ GUI directly and speaks through Prism. Playbook: `../../starting_points/template
 - Startup: DllMain → init thread (log, build hash gate) → waits for the SDL window →
   subclasses its WndProc → posted message → `SetTimer` 16 ms on the window thread → `tick()`.
   Everything that touches the GUI or Prism runs on that thread.
+- Release: push a tag `vX.Y.Z` (bump `Cargo.toml` first; the mod logs its version) and
+  `.github/workflows/release.yml` builds on GitHub, runs `tools/package.py` (zip laid out like
+  `binaries\`, plus the .pdb) and attaches `installer/CrusaderKingsIIIAccessibilityInstaller.exe`
+  (built in `../installer` with `build_installer.bat`, entry 16 of its `games.rs`; recommit it only
+  when the installer changes). Prism version: `PRISM_VERSION` in the workflow.
 - Toolchain: Rust stable x86_64-pc-windows-msvc, VS 2022. Python 3.14 with pefile, pymem,
   numpy, mss, pywin32, capstone; Frida 17 installed (not used yet).
 
